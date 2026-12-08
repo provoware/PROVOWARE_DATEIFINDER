@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { formatExportLine } from "../../../src/export-lines";
+import { readResultWindowPage, RESULT_WINDOW_PAGE_SIZE, type ResultWindowSource } from "../../../src/result-window-page";
 
 const themes = ["cyan", "purple", "green", "orange"] as const;
 
@@ -1073,4 +1074,54 @@ test("preview height splitter preserves details, resets and follows themes", asy
   await expect.poll(height).toBe(original);
   await page.setViewportSize({ width: 700, height: 800 });
   await expect(splitter).toBeHidden();
+});
+
+
+test("detached results projection is bounded and rejects stale revisions", () => {
+  let reads = 0;
+  const rows = Array.from({ length: 20_000 }, (_, i) => ({
+    id: String(i),
+    get displayName() { reads++; return "Datei " + i; },
+    path: "/fixture/" + i, pathKey: "PRIVATE-KEY-" + i,
+    fileIdentity: "PRIVATE-IDENTITY", kind: "document", sizeBytes: i, modifiedAt: null,
+  }));
+  const source: ResultWindowSource = {
+    session: "test-session", revision: 3, rows, selectedIds: new Set(["19999"]),
+    previewId: "19999", searching: false, limitReached: true,
+  };
+  expect(readResultWindowPage(source, { session: "old-session", revision: 3, offset: 0 })).toEqual({ status: "stale" });
+  expect(readResultWindowPage(source, { session: source.session, revision: 2, offset: 0 })).toEqual({ status: "stale" });
+  for (const offset of [-1, 0.1, NaN, 20_001]) {
+    expect(readResultWindowPage(source, { session: source.session, revision: 3, offset })).toEqual({ status: "invalid" });
+  }
+  expect(reads).toBe(0);
+  const page = readResultWindowPage(source, { session: source.session, revision: 3, offset: 20_000 - RESULT_WINDOW_PAGE_SIZE });
+  expect(page.status).toBe("ok");
+  if (page.status !== "ok") throw new Error("Missing page");
+  expect(page.rows).toHaveLength(RESULT_WINDOW_PAGE_SIZE);
+  expect(reads).toBeLessThanOrEqual(RESULT_WINDOW_PAGE_SIZE * 2);
+  expect(page.total).toBe(20_000);
+  expect(page.limitReached).toBe(true);
+  expect(page.nextOffset).toBeNull();
+  expect(page.rows.at(-1)).toMatchObject({ index: 19999, selected: true, previewed: true });
+  expect(JSON.stringify(page)).not.toContain("PRIVATE-");
+  expect(JSON.stringify(page)).not.toContain('"id"');
+});
+
+test("detached results projection bounds display strings and preserves unknown metadata", () => {
+  const source: ResultWindowSource = {
+    session: "session", revision: 0, selectedIds: new Set(), previewId: null,
+    searching: true, limitReached: false,
+    rows: [{ id: "a", displayName: "x".repeat(255) + "😀", path: "y".repeat(1200),
+      kind: "unexpected", sizeBytes: -1, modifiedAt: Infinity }],
+  };
+  const page = readResultWindowPage(source, { session: "session", revision: 0, offset: 0 });
+  if (page.status !== "ok") throw new Error("Missing page");
+  expect(page.rows[0]).toMatchObject({
+    name: "x".repeat(255), path: "y".repeat(1024), nameTruncated: true, pathTruncated: true,
+    kind: "other", sizeBytes: null, modifiedAt: null, selected: false, previewed: false,
+  });
+  expect(page.searching).toBe(true);
+  const empty = readResultWindowPage({ ...source, rows: [] }, { session: "session", revision: 0, offset: 0 });
+  expect(empty).toMatchObject({ status: "ok", rows: [], total: 0, nextOffset: null });
 });
