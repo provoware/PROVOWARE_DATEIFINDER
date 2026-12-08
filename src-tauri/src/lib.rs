@@ -4,9 +4,9 @@ mod file_actions;
 mod image_preview;
 #[cfg(target_os = "linux")]
 mod preview_cache;
+mod quick_notes;
 #[cfg(target_os = "linux")]
 mod system_trash;
-mod quick_notes;
 use file_actions::{
     perform_file_action, valid_name, valid_session_id, ActionKind, ActionOptions, MAX_ACTION_FILES,
 };
