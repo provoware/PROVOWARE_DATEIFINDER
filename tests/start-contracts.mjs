@@ -14,7 +14,7 @@ function mockFile(path, content) {
   chmodSync(path, 0o755);
 }
 
-function fixture({ project = true, cargo = true, modules = true, packages = true, npmLsFails = false, appFails = false, nodeTooOld = false } = {}) {
+function fixture({ project = true, cargo = true, modules = true, packages = true, npmLsFails = false, appFails = false, nodeTooOld = false, rustVersion = '1.98.1' } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'provoware-starter-'));
   // Tests dürfen als root laufen; der eigentliche Starter wird dann gezielt
   // als unprivilegierter Nutzer in diesem isolierten Testordner ausgeführt.
@@ -33,7 +33,7 @@ function fixture({ project = true, cargo = true, modules = true, packages = true
       scripts: { tauri: 'tauri' },
       devDependencies: { '@tauri-apps/cli': '2.11.4' },
     }));
-    writeFileSync(join(directory, 'src-tauri', 'Cargo.toml'), '[package]\nname="test"\nversion="0.1.0"\n');
+    writeFileSync(join(directory, 'src-tauri', 'Cargo.toml'), '[package]\nname="test"\nversion="0.1.0"\nrust-version="1.90"\n');
   }
   if (modules) mkdirSync(join(directory, 'node_modules'), { mode: 0o755 });
 
@@ -75,11 +75,19 @@ if [[ -n "$MOCK_PORT_PID" && -r "/proc/$MOCK_PORT_PID/stat" ]]; then
   fi
 fi
 `);
-  if (cargo) {
-    mockFile(join(bin, 'cargo'), `#!/usr/bin/env bash
-if [[ "$1" == --version ]]; then echo 'cargo 1.98.1'; else echo '{}'; fi
-`);
-  }
+  mockFile(join(bin, 'cargo'), cargo ? '#!/usr/bin/env bash\nif [[ "$1" == --version ]]; then echo "cargo 1.98.1"; else echo "{}"; fi\n' : '#!/usr/bin/env bash\nexit 127\n');
+  mockFile(join(bin, 'rustc'), [
+    '#!/usr/bin/env bash',
+    'if [[ -e "$MOCK_RUST_REPAIRED" ]]; then echo "rustc 1.98.1"; else echo "rustc ' + rustVersion + '"; fi',
+    '',
+  ].join('\n'));
+  mockFile(join(bin, 'rustup'), [
+    '#!/usr/bin/env bash',
+    'echo "RUSTUP $*" >> "$MOCK_CALLS"',
+    '[[ "$*" == "toolchain install stable --profile minimal" ]] || exit 91',
+    ': > "$MOCK_RUST_REPAIRED"',
+    '',
+  ].join('\n'));
   mockFile(join(bin, 'sudo'), '#!/usr/bin/env bash\necho SUDO_CALLED >> "$MOCK_CALLS"\nexit 89\n');
   mockFile(join(bin, 'curl'), '#!/usr/bin/env bash\necho CURL_CALLED >> "$MOCK_CALLS"\nexit 90\n');
 
@@ -88,6 +96,9 @@ if [[ "$1" == --version ]]; then echo 'cargo 1.98.1'; else echo '{}'; fi
     ...process.env,
     PATH: [bin, dirname(process.execPath), '/usr/bin', '/bin'].join(':'),
     HOME: home,
+    CARGO_HOME: join(home, '.cargo'),
+    RUSTUP_TOOLCHAIN: '',
+    MOCK_RUST_REPAIRED: join(directory, 'rust-repaired.marker'),
     XDG_STATE_HOME: directory,
     DISPLAY: ':99',
     WAYLAND_DISPLAY: '',
@@ -491,3 +502,46 @@ for (const [label, opts, message] of [
     } finally { f.cleanup(); }
   });
 }
+
+test('Rust-Mindestversion wird aus Cargo.toml gelesen; Prüfmodus installiert nichts', () => {
+  const f = fixture({ rustVersion: '1.89.9' });
+  try {
+    const result = f.run(['--check']);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stdout, /Rust ab 1\.90/);
+    assert.doesNotMatch(f.callsText(), /RUSTUP|CURL_CALLED|SUDO_CALLED|run tauri/);
+  } finally { f.cleanup(); }
+});
+
+test('Altes Rust wird nach Zustimmung lokal aktualisiert ohne globalen Toolchain-Wechsel', () => {
+  const f = fixture({ rustVersion: '1.89.9' });
+  try {
+    const result = f.run(['--yes']);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(f.callsText(), /^RUSTUP toolchain install stable --profile minimal$/m);
+    assert.doesNotMatch(f.callsText(), /RUSTUP default|SUDO_CALLED|CURL_CALLED/);
+    assert.match(f.callsText(), /run tauri/);
+  } finally { f.cleanup(); }
+});
+
+test('Rust-Patchversion wird exakt geprüft und veraltete Werkzeuge ohne Zustimmung nicht verändert', () => {
+  const f = fixture({ rustVersion: '1.92.1' });
+  try {
+    writeFileSync(join(f.directory, 'src-tauri', 'Cargo.toml'), '[package]\nname="test"\nversion="0.1.0"\nrust-version="1.92.2"\n');
+    const result = f.run(['--no-repair']);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stdout, /Rust ab 1\.92\.2/);
+    assert.doesNotMatch(f.callsText(), /RUSTUP|CURL_CALLED|SUDO_CALLED|run tauri/);
+  } finally { f.cleanup(); }
+});
+
+test('Fehlende Rust-Mindestversion wird nicht geraten', () => {
+  const f = fixture();
+  try {
+    writeFileSync(join(f.directory, 'src-tauri', 'Cargo.toml'), '[package]\nname="test"\nversion="0.1.0"\n');
+    const result = f.run(['--yes']);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stdout, /Rust-Mindestversion.*fehlt/);
+    assert.doesNotMatch(f.callsText(), /RUSTUP|CURL_CALLED|SUDO_CALLED|run tauri/);
+  } finally { f.cleanup(); }
+});

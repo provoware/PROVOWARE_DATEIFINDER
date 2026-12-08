@@ -102,3 +102,5 @@ REQUIRES: Abschluss des eingefrorenen PR-Plans #99/#103; Hardening 48097494958 s
 [ ] P1 Abschluss | Alle NI-IDs mit Code/Test/Evidence verknüpfen; Quality + Hardening am finalen HEAD, Push-Quality, echte Kubuntu-Endabnahme zuletzt; kein Release ohne Freigabe.
 
 [~] 2026-12-08 | NI-20261208-04 | Node-Bootstrap: zusätzlich isolierter Archiv-Erfolgspfad mit Wiederverwendung, falsche SHA256, falsche Laufzeitversion und Offline-Fehler als Tests implementiert; Download nutzt nach Manifestprüfung eine feste Release-URL, Laufzeitversion wird vor Veröffentlichung geprüft. Startprotokoll zeigt Architektur, CPU-Kerne, verfügbaren RAM/SWAP und Projektdatenträger. Tests noch nicht als PASS bestätigt.
+
+[~] NI-20261208-04: Starter-Vertragstests auf bc35490 im Frontend-Job 147710958996 (Quality 48132114630) erfolgreich, einschließlich simulierter Node-Erstinstallation, Wiederverwendung und Fehlerfälle. Neuer Teilpatch liest Rust-Mindestversion aus Cargo.toml, prüft Cargo und Compiler, installiert nach Zustimmung stable per rustup und setzt RUSTUP_TOOLCHAIN nur für diesen Start; kein globaler Default-Wechsel. Vier zusätzliche Rust-Vertragstests; neue CI noch ausstehend.
