@@ -4,7 +4,7 @@
   min-height: calc(100vh - 16px);
   height: calc(100vh - 16px);
   display: grid;
-  grid-template-rows: auto auto auto minmax(100px, 1fr) auto;
+  grid-template-rows: auto auto auto auto minmax(100px, 1fr) auto;
   background: var(--window-bg);
   overflow: hidden;
 }

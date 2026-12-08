@@ -268,7 +268,7 @@ test("all application commands require explicit main-window capabilities", async
     assert.deepEqual(capability.windows, ["main"]);
     assert.equal(capability.remote, undefined);
     assert.equal(capability.webviews, undefined);
-    const allowed = expected.filter((permission) => !["allow-request-results-page", "allow-request-results-selection"].includes(permission) && (!path.endsWith("/mobile.json") || !["allow-open-results-window", "allow-respond-results-page"].includes(permission)));
+    const allowed = expected.filter((permission) => !["allow-request-results-page", "allow-request-results-selection", "allow-request-results-action"].includes(permission) && (!path.endsWith("/mobile.json") || !["allow-open-results-window", "allow-respond-results-page"].includes(permission)));
     assert.deepEqual(capability.permissions.filter((permission) => typeof permission === "string" && permission.startsWith("allow-")).sort(), allowed);
   }
   const enabled = JSON.parse(tauriConfig).app.security.capabilities;
@@ -293,7 +293,10 @@ test("detached window shell has fixed identity and bounded page/selection IPC pe
   assert.deepEqual(JSON.parse(tauriConfig).app.security.capabilities.sort(), ["desktop-main", "desktop-results", "mobile-main"]);
   const secondary = JSON.parse(await readFile("src-tauri/capabilities/results.json", "utf8"));
   assert.deepEqual(secondary.windows, ["results"]);
-  assert.deepEqual(secondary.permissions, ["allow-request-results-page", "allow-request-results-selection"]);
+  assert.deepEqual(secondary.permissions, ["allow-request-results-page", "allow-request-results-selection", "allow-request-results-action"]);
+  assert.match(view, /invoke\("request_results_action", \{ offset, action \}\)/u);
+  assert.match(frontend, /resolveDetachedAction\(detachedActionContext\(\), payload\.action\)/u);
+  assert.match(frontend, /showFileAction\(action\.kind, action\.previewOnly\)/u);
   assert.match(view, /invoke\("request_results_selection", \{ offset, selection \}\)/u);
   assert.match(frontend, /resolveResultWindowSelection\(/u);
   assert.equal(secondary.remote, undefined);

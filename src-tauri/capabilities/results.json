@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "desktop-results",
-  "description": "Begrenzte Trefferseiten und versionsgeprüfte Auswahl; keine Dateioperationen.",
+  "description": "Begrenzte Trefferseiten, versionsgeprüfte Auswahl und Dialoganfragen; keine Dateioperationen.",
   "windows": [
     "results"
   ],
@@ -12,6 +12,7 @@
   ],
   "permissions": [
     "allow-request-results-page",
-    "allow-request-results-selection"
+    "allow-request-results-selection",
+    "allow-request-results-action"
   ]
 }
