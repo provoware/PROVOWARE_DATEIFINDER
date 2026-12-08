@@ -947,7 +947,8 @@ fn start_search(
                     items,
                     scanned_count,
                 } => {
-                    let _ = app_for_thread.emit(
+                    let _ = app_for_thread.emit_to(
+                        tauri::EventTarget::webview_window("main"),
                         "search-batch",
                         SearchBatchPayload {
                             session_id: id_for_thread.clone(),
@@ -957,7 +958,8 @@ fn start_search(
                     );
                 }
                 ScanEvent::Progress { scanned_count } => {
-                    let _ = app_for_thread.emit(
+                    let _ = app_for_thread.emit_to(
+                        tauri::EventTarget::webview_window("main"),
                         "search-progress",
                         SearchProgressPayload {
                             session_id: id_for_thread.clone(),
@@ -969,14 +971,16 @@ fn start_search(
         );
 
         if outcome.cancelled {
-            let _ = app_for_thread.emit(
+            let _ = app_for_thread.emit_to(
+                tauri::EventTarget::webview_window("main"),
                 "search-cancelled",
                 SearchCancelledPayload {
                     session_id: id_for_thread.clone(),
                 },
             );
         } else {
-            let _ = app_for_thread.emit(
+            let _ = app_for_thread.emit_to(
+                tauri::EventTarget::webview_window("main"),
                 "search-finished",
                 SearchFinishedPayload {
                     session_id: id_for_thread.clone(),
@@ -1195,7 +1199,8 @@ async fn execute_file_action(
                 } else {
                     0
                 };
-                let _ = app_for_progress.emit(
+                let _ = app_for_progress.emit_to(
+                    tauri::EventTarget::webview_window("main"),
                     "file-action-progress",
                     FileActionProgress {
                         session_id: callback_session.clone(),
