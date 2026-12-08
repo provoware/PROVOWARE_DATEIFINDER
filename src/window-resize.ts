@@ -9,8 +9,9 @@ export function installWindowResize(
 ): () => void {
   const handle = (event: PointerEvent) => {
     if (!event.isPrimary || event.button !== 0 || event.pointerType === "touch") return;
-    if (!(event.target instanceof HTMLElement)) return;
-    const direction = resizeDirections.find((value) => value === event.target.dataset.resizeDirection);
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) return;
+    const direction = resizeDirections.find((value) => value === target.dataset.resizeDirection);
     if (!direction) return;
     if (document.querySelector("dialog[open]")) return;
     event.preventDefault();
