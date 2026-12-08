@@ -321,3 +321,6 @@ Bei einer direkten Suche und beim manuellen Speichern einer Suchvorlage werden i
 ### Konsolidierte PR-Bereinigung (08.12.2026)
 
 Die verbleibenden Entwicklungsentwürfe #93, #94 und #95 werden in #93 gemeinsam geprüft. Die ursprünglichen Änderungen und Regressionstests bleiben erhalten. #94 und #95 bleiben bis zum nachgewiesenen Merge und der Integrationsprüfung offen; historische CI-Ergebnisse sind keine Freigabe des neuen Sammelcommits. Kein Stable-Release; Kubuntu-Endabnahme ausstehend.
+
+### Nächste Iteration: Nutzerauftrag 08.12.2026
+Die Anforderungen NI-20261208-01 bis -08 sind in `Nutzer-Input-Agents.md` und `todo.txt` mit Abnahmekriterien erfasst. Bestehende Trefferstatistik und Vorlagen werden erweitert; echte Bild-/PDF-Vorschau, responsive Fenster, separates Trefferfenster, Live-Ressourcen, Sortierung und sichere Papierkorbaktionen sind geplant. Erster Draft-Patch ergänzt zustimmungsbasierte lokale Node-24-Installation ohne Ersatz des System-Node; SHA256-Prüfung gegen offizielles HTTPS-Manifest, x64/arm64. Tests/Integration noch offen. Keine Releasefreigabe.

@@ -16,6 +16,7 @@ AUDIT=0
 PHASE="Initialisierung"
 LOG_FILE=""
 TMP_INSTALLER=""
+TMP_NODE_DIR=""
 START_WARNING=0
 PORT_LISTENERS=""
 DEV_PORT=1420
@@ -102,6 +103,9 @@ interrupted() {
 }
 
 cleanup() {
+  if [[ -n "$TMP_NODE_DIR" && "$TMP_NODE_DIR" == "$state_dir/tools/.node-install."* && -d "$TMP_NODE_DIR" ]]; then
+    command rm -rf -- "$TMP_NODE_DIR"
+  fi
   if [[ -n "$TMP_INSTALLER" && -f "$TMP_INSTALLER" ]]; then
     command rm -f -- "$TMP_INSTALLER"
   fi
@@ -285,6 +289,59 @@ node_sufficient() {
   (( (major == 20 && minor >= 19) || (major == 22 && minor >= 12) || (major >= 24 && major % 2 == 0) ))
 }
 
+# Local bootstrap; never replace a system Node installation or shell profiles.
+node_home="$state_dir/tools/node24"
+if [[ -x "$node_home/bin/node" && -x "$node_home/bin/npm" ]]; then
+  export PATH="$node_home/bin:$PATH"
+fi
+
+install_local_node() {
+  local arch archive digest release entry
+  case "$(uname -m)" in
+    x86_64) arch=x64 ;;
+    aarch64) arch=arm64 ;;
+    *) fail "Für diese CPU-Architektur ist die automatische Node-Installation noch nicht geprüft." ;;
+  esac
+  (( is_debian_family )) || fail "Automatische Node-Installation ist nur für die geprüfte Debian-/Ubuntu-Familie freigegeben."
+  if [[ -e "$node_home" || -L "$node_home" ]]; then
+    fail "Eine lokale Node-Installation ist vorhanden, aber nicht funktionsfähig. Kein automatisches Überschreiben: $node_home"
+  fi
+  local -a bootstrap_packages=()
+  command -v curl >/dev/null 2>&1 || bootstrap_packages+=(curl)
+  command -v xz >/dev/null 2>&1 || bootstrap_packages+=(xz-utils)
+  [[ -s /etc/ssl/certs/ca-certificates.crt ]] || bootstrap_packages+=(ca-certificates)
+  command -v tar >/dev/null 2>&1 || bootstrap_packages+=(tar)
+  command -v sha256sum >/dev/null 2>&1 || bootstrap_packages+=(coreutils)
+  if (( ${#bootstrap_packages[@]} )); then
+    command -v sudo >/dev/null 2>&1 || fail "sudo fehlt für die fehlenden Download-Werkzeuge."
+    say "  Benötigte Download-Werkzeuge: ${bootstrap_packages[*]}"
+    sudo -v || fail "Administratorfreigabe fehlgeschlagen."
+    run_step "Paketliste aktualisieren" sudo -n apt-get update
+    run_step "Download-Werkzeuge installieren" sudo -n apt-get install -y --no-install-recommends "${bootstrap_packages[@]}"
+  fi
+  mkdir -p -- "$state_dir/tools"
+  TMP_NODE_DIR="$(mktemp -d "$state_dir/tools/.node-install.XXXXXXXX")"
+  release="https://nodejs.org/dist/latest-v24.x"
+  run_step "Offizielle Node-Prüfsummen laden" curl --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --location --silent --show-error --connect-timeout 15 --max-time 120 --output "$TMP_NODE_DIR/SHASUMS256.txt" "$release/SHASUMS256.txt"
+  entry="$(awk -v arch="$arch" '$2 ~ ("^node-v24[.][0-9]+[.][0-9]+-linux-" arch "[.]tar[.]xz$") { print $1 " " $2 }' "$TMP_NODE_DIR/SHASUMS256.txt")"
+  read -r digest archive <<< "$entry"
+  [[ "$digest" =~ ^[a-fA-F0-9]{64}$ && "$archive" =~ ^node-v24\.[0-9]+\.[0-9]+-linux-(x64|arm64)\.tar\.xz$ && "$entry" == "$digest $archive" ]] || fail "Node-Prüfsummenliste ist nicht eindeutig."
+  say "  Quelle: https://nodejs.org · $archive"
+  run_step "Node.js 24 LTS laden" curl --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --location --silent --show-error --connect-timeout 15 --max-time 600 --output "$TMP_NODE_DIR/$archive" "$release/$archive"
+  if ! (cd "$TMP_NODE_DIR" && printf '%s  %s\n' "$digest" "$archive" | sha256sum --check --strict) >>"$LOG_FILE" 2>&1; then
+    fail "Node-Prüfsumme stimmt nicht. Installation sicher abgebrochen."
+  fi
+  mkdir -- "$TMP_NODE_DIR/runtime"
+  run_step "Node.js lokal entpacken" tar -xJf "$TMP_NODE_DIR/$archive" --strip-components=1 --no-same-owner --no-same-permissions -C "$TMP_NODE_DIR/runtime"
+  [[ -x "$TMP_NODE_DIR/runtime/bin/node" && -x "$TMP_NODE_DIR/runtime/bin/npm" ]] || fail "Node-Archiv enthält keine vollständige Laufzeit."
+  if ! "$TMP_NODE_DIR/runtime/bin/node" -p 'process.versions.node' >>"$LOG_FILE" 2>&1 || ! PATH="$TMP_NODE_DIR/runtime/bin:$PATH" "$TMP_NODE_DIR/runtime/bin/npm" --version >>"$LOG_FILE" 2>&1; then
+    fail "Die lokale Node-Laufzeit ist auf diesem System nicht ausführbar."
+  fi
+  mv -T --no-clobber -- "$TMP_NODE_DIR/runtime" "$node_home"
+  [[ ! -e "$TMP_NODE_DIR/runtime" ]] || fail "Eine andere Installation war schneller. Kein Überschreiben; bitte neu starten."
+  export PATH="$node_home/bin:$PATH"
+}
+
 PHASE="Node.js und npm prüfen"
 say "[3/7] Prüfe JavaScript-Werkzeuge …"
 if ! node_sufficient || ! command -v npm >/dev/null 2>&1; then
@@ -297,6 +354,11 @@ if ! node_sufficient || ! command -v npm >/dev/null 2>&1; then
       . "$nvm_script"
       run_step "Node.js LTS bereitstellen" nvm install --lts
       run_step "Node.js LTS aktivieren" nvm use --lts
+    fi
+  fi
+  if ! node_sufficient || ! command -v npm >/dev/null 2>&1; then
+    if consent "Node.js 24 LTS und npm von nodejs.org lokal installieren (ohne System-Node zu ersetzen)?"; then
+      install_local_node
     fi
   fi
 fi

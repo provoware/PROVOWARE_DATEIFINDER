@@ -4,3 +4,13 @@ Neue Wünsche des Nutzers unter „Eingaben“ ergänzen. Nach `AGENTS.md` wird 
 
 ## Eingaben
 
+### NI-20261208-01 bis -08 – Nutzerauftrag 08.12.2026
+Quelle: Nutzerauftrag im Chat (19:30). Alle Anforderungen vor finaler Nutzer-Endabnahme bearbeiten.
+- 01: One-Click-Presets: Kamerabilder anhand Dateinamen IMG, DSC, PXL, Foto-/Pictures-/DCIM-Ordner, Bildtypen; PDF-only; weitere konstruktive Vorlagen.
+- 02: Grafische Trefferanzeige; eigenes Ergebnisfenster mit allen Funktionen und bestehendem Design.
+- 03: Fenster horizontal/vertikal an allen Rändern frei ziehen; Inhalte und Paneele passen sich automatisch an.
+- 04: Start.sh vollständige, zustimmungsbasierte automatische Abhängigkeitsauflösung; OS/Architektur/Ressourcen erkennen; Ja/Nein in Konsole bzw. GUI; sichere Fehlerbehandlung. OBSERVED: Node fehlt/zu alt auf Kubuntu Ubuntu 26.04.1; Starter bricht ab.
+- 05: Tool-Ressourcen live oben anzeigen (CPU/RAM, ggf. SWAP/I/O).
+- 06: Sortierung nach Erstellung, Ordner, Größe, Trefferanzahl, Besitzer und sinnvolle weitere Kriterien.
+- 07: Aktionen direkt unter/im Vorschaufenster: Kopieren, Verschieben, Löschen ausschließlich per Papierkorb, Wiederherstellung.
+- 08: Vorschau funktioniert im Nutzertest nicht; Ursache untersuchen und echte Vorschau implementieren.

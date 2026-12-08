@@ -13,7 +13,7 @@ function mockFile(path, content) {
   chmodSync(path, 0o755);
 }
 
-function fixture({ project = true, cargo = true, modules = true, packages = true, npmLsFails = false, appFails = false } = {}) {
+function fixture({ project = true, cargo = true, modules = true, packages = true, npmLsFails = false, appFails = false, nodeTooOld = false } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'provoware-starter-'));
   // Tests dürfen als root laufen; der eigentliche Starter wird dann gezielt
   // als unprivilegierter Nutzer in diesem isolierten Testordner ausgeführt.
@@ -36,6 +36,7 @@ function fixture({ project = true, cargo = true, modules = true, packages = true
   }
   if (modules) mkdirSync(join(directory, 'node_modules'), { mode: 0o755 });
 
+  if (nodeTooOld) mockFile(join(bin, 'node'), '#!/usr/bin/env bash\necho 18.0.0\n');
   mockFile(join(bin, 'npm'), `#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "$MOCK_CALLS"
 case "$1" in
@@ -381,3 +382,22 @@ for (const version of ['^3.2.0', '12.0.0']) {
     } finally { f.cleanup(); }
   });
 }
+
+test('Veraltetes Node im Prüfmodus löst keinen Download aus', () => {
+  const f = fixture({ nodeTooOld: true });
+  try {
+    const result = f.run(['--check']);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stdout, /Node.js fehlt oder ist für Vite 8 zu alt/);
+    assert.doesNotMatch(f.callsText(), /CURL_CALLED|SUDO_CALLED|run tauri/);
+  } finally { f.cleanup(); }
+});
+
+test('Veraltetes Node ohne Zustimmung löst keinen Download aus', () => {
+  const f = fixture({ nodeTooOld: true });
+  try {
+    const result = f.run([]);
+    assert.notEqual(result.status, 0);
+    assert.doesNotMatch(f.callsText(), /CURL_CALLED|SUDO_CALLED|run tauri/);
+  } finally { f.cleanup(); }
+});

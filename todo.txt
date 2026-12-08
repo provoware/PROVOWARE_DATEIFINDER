@@ -61,3 +61,42 @@
 [ ] 2026-11-03 | P2 · Unicode-Suchbegriffe | Ungültige isolierte UTF-16-Surrogate vor der Suchübergabe abweisen (separater PR-Entwurf) | prüfen: reproduzierter Altfehler; 3/3 lokale Node-Regressionstests, GitHub-Quality auf finalem PR-HEAD und spätere Kubuntu-Endabnahme | fertig wenn: PR manuell geprüft/integriert, CI erfolgreich und bestehende Emoji-/Byte-Grenzen erhalten; importierte Altvorlagen separat bewerten.
 
 [ ] 2026-12-08 | P1 · PR-Konsolidierung | #93 + #94 + #95 gemeinsam in #93 prüfen | fertig wenn: Quality und Hardening auf Sammel-HEAD erfolgreich, Merge und Push-Quality bestätigt, #94/#95 nach Inhaltsnachweis als ersetzt abgeschlossen; keine Releasefreigabe.
+
+# Nächste Iteration – Nutzerauftrag 08.12.2026 (NI-20261208)
+REQUIRES: Abschluss des eingefrorenen PR-Plans #99/#103; Hardening 48097494958 scheiterte erneut beim APT-Schritt (10-min-Timeout), Quality erfolgreich. Neue Arbeiten isolierter Draft; keine Integration ohne erneute Quality/Hardening-Gates. Referenz 768x512, vier Themes, 200%, minimale Capabilities, virtuelle Liste und Originalschutz beibehalten.
+[ ] P1 NI-20261208-01 | One-Click-Presets | vorhandene speicherbare Vorlagen erweitern, nicht duplizieren.
+    [ ] Eingebaute Presets: alle Bilder; Kamerafotos IMG/DSC/DSCN/PXL; DCIM/Pictures/Bilder-Ordner mit Bildtyp; PDFs; Audio/Video, Office, große/alte/neue Dateien als optionale sinnvolle Filter.
+    [ ] Namens-/Pfadheuristik klar als Indiz kennzeichnen; optional echte EXIF-Metadaten separat, begrenzt und nur lesend. Keine Verwechslung Dateiname mit EXIF.
+    [ ] AND/OR-/Typfilter passend zum bestehenden Matcher, ohne unbeabsichtigte Gesamtplatten-Suche; einmaliger Klick startet nur mit freigegebenem Suchordner; eigene Vorlagen bleiben editierbar, integrierte geschützt.
+    [ ] Tests: positive/negative Dateinamen, Groß-/Kleinschreibung, Pfad, PDF-only, kein Treffer/kein Root, Abbruch, bestehende Vorlagen, Golden.
+[ ] P2 NI-20261208-02 | Trefferanalyse und eigenes Ergebnisfenster.
+    [ ] Bestehende inkrementelle Typ/Jahr/Größe-Grafik nutzen; Trefferanzahl/Bytes, Ordnergruppen, Diagrammfilter; Teilergebnisse/20.000-Limit klar markieren.
+    [ ] Eigenes Tauri-Fenster auf Wunsch öffnen; geteiltes Datenmodell, UI-Komponenten, Themes, Auswahl, Sortierung, Suche, Export und Dateiaktionen; kein zweiter Scan; Fensterzustand synchronisieren, Mehrfachaktionen sperren; minimale fensterspezifische Capabilities.
+    [ ] Tests: 5.000/20.000 Treffer, Abbruch, Synchronisation, Schließen/Wiederöffnen, Auswahl, Fokus, kein Datenverlust.
+[ ] P1 NI-20261208-03 | Responsive Fenster/Paneele.
+    [ ] Befund: resizable=true, decorations=false; native Kanten/Resize-Hitboxen und Wayland/KDE prüfen, alle 8 Richtungen; ggf. Tauri-Resize-API minimal freigeben.
+    [ ] CSS Grid/Flex minmax, min-height/min-width, flexible Paneele/Scroll, optionale Splitter mit Tastatur, Größen speichern/wiederherstellen; bei kleinen Fenstern umordnen; unveränderte Golden-Referenz.
+    [ ] Tests: 620x420, 768x512, groß/klein, Hoch-/Querformat, 100/150/200%, 4 Themes, mobile und echte KDE-Wayland-Kanten.
+[ ] P1 NI-20261208-04 | Startassistent – vollständige Abhängigkeitsauflösung.
+    [~] Erste Teilimplementierung in diesem Draft: Node 24 lokal über offizielle HTTPS-Downloads und SHA256-Manifest, x64/arm64, explizite Zustimmung, bestehendes System-Node unverändert, sichere temporäre Ablage; Negativtests für --check und keine Zustimmung. CI ausstehend.
+    [ ] Erfolgspfad, falsche Prüfsumme, fehlende Werkzeuge, Offline-/Timeout-, Abbruch-, Rechte- und Altversionsfälle mit isolierten Mocks prüfen; keine ungeprüfte Codeausführung.
+    [ ] OS/Architektur/Paketmanager, CPU-Kerne, RAM/SWAP, Speicher, Grafiksession, Node/npm/Rust/Cargo, Systembibliotheken/Toolversionen aus Manifest erkennen; unterstützte Distributionen mit geprüften Paketprofilen (Ubuntu/Kubuntu/Mint/Debian zuerst, Fedora/Arch separat).
+    [ ] Abhängigkeitsplan vor Installation anzeigen, Ja/Nein-Konsole, optional kdialog/zenity mit Terminal-Fallback; --check/--no-repair strikt ohne Installationen, --yes explizit; nur fehlende Komponenten, keine Systemupgrades, Versions-/Lockfile-Prüfung, begrenzte Wiederholungen und Logs, sichere Wiederaufnahme.
+    [ ] Rust-Mindestversion aus Cargo.toml prüfen, installierte Toolchains wiederverwenden, Cargo --locked, npm ci; Ressourcenwarnungen statt falscher Garantien; echte frische Kubuntu-/Mint-Installation, keine fremden Prozesse, keine Dateien löschen.
+[ ] P2 NI-20261208-05 | Live-Ressourcen.
+    [ ] Prozess-/Prozessbaum-CPU und RAM von System-CPU/RAM/SWAP unterscheiden; optionale I/O und freie Platte; 1–2s Polling nur bei sichtbarer Ansicht, sparsam, Zahlen zuerst + optional Verlauf; Linux /proc über begrenzte Rust-Kommandos, keine pauschalen Rechte.
+    [ ] Tests: unbekannte Werte, ruhender/aktiver Scan, keine wachsende Historie, keine wesentliche CPU-Mehrlast, responsive Header.
+[ ] P2 NI-20261208-06 | Ergebnissortierung und Gruppierung.
+    [ ] Vorhanden Name, Größe absteigend, Änderung absteigend. Ergänzen Erstellungszeit (wenn Dateisystem unterstützt, sonst unbekannt, ctime ist keine Geburt), Änderung, Ordner, Größe, Typ, Besitzer/UID, Trefferzahl je Ordner, beide Richtungen; stabile Tie-breaker.
+    [ ] Metadaten beim Scan bündeln, Benutzerauflösung cachen, unbekannt statt erfundener Daten, keine zusätzliche ungebremste Vollscan-/IPC-Last.
+    [ ] Tests: fehlende Metadaten, Sortierrichtung, gleiche Werte, Ordnergruppen, 20.000 Treffer, Auswahl bleibt erhalten.
+[ ] P0 NI-20261208-07 | Vorschauaktionen und Papierkorb.
+    [ ] Vorhandene verifizierende Kopier-/Verschiebeaktionen aus file_actions.rs wiederverwenden, Buttons auf aktuelle Einzeldatei beziehen (nicht unbemerkt auf Mehrfachauswahl), Bestätigung/Ziel/Status/Abbruch; keine stillen Überschreibungen.
+    [ ] Nur freigegebene Treffer, Pfad-/Identitätsprüfung zum Aktionszeitpunkt, sichere native Papierkorb-Integration nach Freedesktop-Spezifikation (auch Fremd-Datenträger); niemals rm als Ersatz. Eindeutige Wiederherstellungsinformation/Journaling, Kollisionen, Fehler pro Datei, keine Löschung bei fehlendem Papierkorb.
+    [ ] Isolierte Tests: Symlink-Tausch, außerhalb Root, verschwunden/gesperrt, unveränderter Inhalt, Kollision, Papierkorb nicht verfügbar, Restore/Undo, Abbruch; keine persönlichen Dateien.
+[ ] P1 NI-20261208-08 | Echte Vorschau (verknüpft bestehende Preview-Thumbnail-Pipeline P2, jetzt ausdrücklich beauftragt).
+    [ ] CONFIRMED im Code: Bild/PDF zeigen aktuell Symbol + Metadaten, nur Textvorschau per preview_text. Nutzertest-Vorschaufehler für konkrete Textdatei noch nicht reproduziert.
+    [ ] Sichere, begrenzte echte Bild-Thumbnails (JPG/PNG/WebP etc.), PDF-Seitenvorschau, Text robust; Dateityp/Magic prüfen, Größen-/Pixel-/Zeitlimits, kein aktiver HTML/SVG/Office-Code; externe Medien optional, kein Netzwerk.
+    [ ] Rust prüft Root/Path-Key bei jedem Abruf, keine pauschale assetProtocol-Freigabe; asynchrone Vorschau mit Request-ID, Abbruch bei Auswahlwechsel, begrenzter Cache, verständlicher Fallback/Fehler.
+    [ ] Tests: defekte/zu große Dateien, falsche Endung, SVG/HTML-Injection, Symlink, gelöschte Dateien, schneller Auswahlwechsel, PDF/Bild/Text echte Fixtures, Golden und reale KDE-Vorschau.
+[ ] P1 Abschluss | Alle NI-IDs mit Code/Test/Evidence verknüpfen; Quality + Hardening am finalen HEAD, Push-Quality, echte Kubuntu-Endabnahme zuletzt; kein Release ohne Freigabe.
