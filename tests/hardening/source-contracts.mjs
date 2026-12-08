@@ -249,3 +249,28 @@ test("file-action names reject invisible bidi and layout controls", () => {
   }
   assert.equal(validActionName("Büro 🧑‍💻.zip"), true);
 });
+
+
+test("all application commands require explicit main-window capabilities", async () => {
+  const build = await readFile("src-tauri/build.rs", "utf8");
+  const handler = rust.match(/generate_handler!\[([\s\S]*?)\]/u)?.[1];
+  assert.ok(handler, "registered command list exists");
+  const commands = handler.split(",").map((command) => command.trim()).filter(Boolean).sort();
+  const manifest = build.match(/\.commands\(&\[([\s\S]*?)\]\)/u)?.[1];
+  assert.ok(manifest, "explicit AppManifest exists");
+  assert.match(build, /\.app_manifest\(/u);
+  const declared = [...manifest.matchAll(/"([a-z_]+)"/gu)].map((match) => match[1]).sort();
+  assert.deepEqual(declared, commands);
+  assert.equal(new Set(declared).size, commands.length);
+  const expected = commands.map((command) => "allow-" + command.replaceAll("_", "-")).sort();
+  for (const path of ["src-tauri/capabilities/desktop.json", "src-tauri/capabilities/mobile.json"]) {
+    const capability = JSON.parse(await readFile(path, "utf8"));
+    assert.deepEqual(capability.windows, ["main"]);
+    assert.equal(capability.remote, undefined);
+    assert.equal(capability.webviews, undefined);
+    assert.deepEqual(capability.permissions.filter((permission) => typeof permission === "string" && permission.startsWith("allow-")).sort(), expected);
+  }
+  const enabled = JSON.parse(tauriConfig).app.security.capabilities;
+  assert.ok(enabled.includes("desktop-main"));
+  assert.ok(enabled.includes("mobile-main"));
+});
