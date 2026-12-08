@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { formatExportLine } from "../../../src/export-lines";
 import { readResultWindowPage, RESULT_WINDOW_PAGE_SIZE, type ResultWindowSource } from "../../../src/result-window-page";
+import { createResultWindowState } from "../../../src/result-window-state";
 
 const themes = ["cyan", "purple", "green", "orange"] as const;
 
@@ -1124,4 +1125,42 @@ test("detached results projection bounds display strings and preserves unknown m
   expect(page.searching).toBe(true);
   const empty = readResultWindowPage({ ...source, rows: [] }, { session: "session", revision: 0, offset: 0 });
   expect(empty).toMatchObject({ status: "ok", rows: [], total: 0, nextOffset: null });
+});
+
+
+test("detached results authority rejects obsolete pages after selection, order and search replacement", () => {
+  let counter = 0;
+  const first = { id: "a", displayName: "a", path: "/fixture/a", kind: "text", sizeBytes: 1, modifiedAt: null };
+  const second = { ...first, id: "b", displayName: "b", path: "/fixture/b" };
+  let rows = [first, second];
+  const selectedIds = new Set<string>();
+  let previewId: string | null = null;
+  let searching = true;
+  const authority = createResultWindowState(() => ({
+    rows, selectedIds, previewId, searching, limitReached: false,
+  }), () => "session-" + ++counter);
+  const initial = { ...authority.describe(), offset: 0 };
+  expect(authority.readPage(initial)).toMatchObject({ status: "ok", total: 2, searching: true });
+  selectedIds.add("a");
+  previewId = "a";
+  authority.invalidate();
+  expect(authority.readPage(initial)).toEqual({ status: "stale" });
+  const selected = { ...authority.describe(), offset: 0 };
+  expect(authority.readPage(selected)).toMatchObject({ status: "ok",
+    rows: [{ selected: true, previewed: true }, { selected: false, previewed: false }] });
+  rows = [second, first];
+  authority.invalidate();
+  expect(authority.readPage(selected)).toEqual({ status: "stale" });
+  expect(authority.readPage({ ...authority.describe(), offset: 0 })).toMatchObject({
+    status: "ok", rows: [{ name: "b" }, { name: "a", selected: true }] });
+  searching = false;
+  authority.invalidate();
+  expect(authority.describe().searching).toBe(false);
+  const old = { ...authority.describe(), offset: 0 };
+  rows = [];
+  selectedIds.clear();
+  previewId = null;
+  authority.reset();
+  expect(authority.describe()).toMatchObject({ session: "session-2", revision: 0, total: 0 });
+  expect(authority.readPage(old)).toEqual({ status: "stale" });
 });

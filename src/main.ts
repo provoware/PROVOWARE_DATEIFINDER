@@ -15,6 +15,7 @@ import { compareResults, folderCounts, isFolderCountSort, type SortMode } from "
 import { startResourceMonitor, type ResourceSample } from "./resource-monitor";
 import { installWindowResize, type ResizeDirection } from "./window-resize";
 import { installPreviewSplitter } from "./preview-splitter";
+import { createResultWindowState } from "./result-window-state";
 
 type Theme = "cyan" | "purple" | "green" | "orange";
 type MatchMode = "all" | "any";
@@ -406,6 +407,12 @@ async function closeWindow(): Promise<void> {
 const state: AppState = structuredClone(initialState);
 state.selectedIds = new Set<string>();
 state.fileTypes = new Set<FileKind>();
+
+// A detached view reads the main state, never a cloned full result list.
+const resultWindowState = createResultWindowState(() => ({
+  rows: state.results, selectedIds: state.selectedIds, previewId: state.previewId,
+  searching: state.searching, limitReached: state.limitReached,
+}), () => crypto.randomUUID());
 
 const SEARCH_RESULT_LIMIT = 20_000;
 const VIRTUAL_OVERSCAN_ROWS = 8;
@@ -1000,6 +1007,7 @@ function renderVisibleResultRows(): void {
       if (targetIndex === null) return;
       event.preventDefault();
       state.previewId = state.results[targetIndex]?.id ?? state.previewId;
+      resultWindowState.invalidate();
       focusResultAt(targetIndex);
     });
 
@@ -1015,6 +1023,8 @@ function renderVisibleResultRows(): void {
 }
 
 function renderResults(): void {
+  // Synchronous selection/sort/action changes are published at render.
+  resultWindowState.invalidate();
   const limitSuffix = state.limitReached ? " · begrenzt" : "";
   ui.resultCount.textContent = `(${state.results.length} ${state.results.length === 1 ? "Datei" : "Dateien"}${limitSuffix})`;
   renderVisibleResultRows();
@@ -1306,6 +1316,7 @@ async function chooseSource(): Promise<void> {
 }
 
 function useSourceRoot(root: PickedRoot): void {
+  resultWindowState.reset();
   state.results = [];
   findingsStats = createFindingsStats();
   state.selectedIds.clear();
@@ -1385,6 +1396,7 @@ async function runSearchUnlocked(builtinPreset?: BuiltinPreset): Promise<void> {
   }
   activeBuiltinPreset = builtinPreset ?? null;
 
+  resultWindowState.reset();
   state.results = [];
   findingsStats = createFindingsStats();
   insightsOpen = window.matchMedia("(min-width: 1200px)").matches;
@@ -1490,6 +1502,9 @@ async function initialize(): Promise<void> {
       if (payload.sessionId !== state.activeSessionId) return;
       addFindingsBatch(findingsStats, payload.items);
       state.results = mergeSortedResults(state.results, payload.items, state.sort);
+      // Do not defer revision changes to requestAnimationFrame: minimized
+      // windows may not render while the scan still receives batches.
+      resultWindowState.invalidate();
       state.scannedCount = payload.scannedCount;
       scheduleRenderResults();
     },
