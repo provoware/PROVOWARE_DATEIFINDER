@@ -29,7 +29,7 @@ test("TXT export distinguishes literal backslashes from encoded controls", () =>
 
 async function installSearchAdapter(
   page: import("@playwright/test").Page,
-  options: { listenerFailure?: boolean; itemCount?: number; limitReached?: boolean; reportedResultCount?: number; kinds?: string[]; sizes?: number[]; modifiedTimes?: (number | null)[]; names?: string[]; extensions?: string[]; previewContent?: string; actionDelayMs?: number } = {},
+  options: { listenerFailure?: boolean; itemCount?: number; limitReached?: boolean; reportedResultCount?: number; kinds?: string[]; sizes?: number[]; modifiedTimes?: (number | null)[]; names?: string[]; extensions?: string[]; previewContent?: string; imageModes?: ("valid" | "broken" | "denied")[]; delayFirstImage?: boolean; actionDelayMs?: number } = {},
 ) {
   await page.addInitScript((testOptions) => {
     const {
@@ -41,6 +41,8 @@ async function installSearchAdapter(
       names = [],
       extensions = [],
       previewContent = "Beispieltext",
+      imageModes = [],
+      delayFirstImage = false,
       limitReached = false,
       reportedResultCount = itemCount,
       actionDelayMs = 0,
@@ -48,6 +50,8 @@ async function installSearchAdapter(
     const runtime = window as typeof window & {
       __lastSearchRequest?: unknown;
       __previewRequests?: number;
+      __imageRequests?: string[];
+      __releaseImage?: () => void;
       __lastFileActionRequest?: unknown;
       __cancelledAction?: string;
       __fileActionProgress?: (payload: { sessionId: string; completed: number; total: number; bytesCompleted: number; bytesTotal: number; bytesPerSecond: number; phase: string }) => void;
@@ -75,6 +79,28 @@ async function installSearchAdapter(
       async previewText() {
         runtime.__previewRequests = (runtime.__previewRequests ?? 0) + 1;
         return previewContent;
+      },
+      async previewImage(rootKey, pathKey) {
+        if (rootKey !== "test-root") throw new Error("Suchort nicht freigegeben");
+        (runtime.__imageRequests ??= []).push(pathKey);
+        const index = Number(pathKey.split("-").pop());
+        if (delayFirstImage && index === 0) {
+          await new Promise<void>((resolve) => { runtime.__releaseImage = resolve; });
+        }
+        const mode = imageModes[index] ?? "valid";
+        if (mode === "denied") throw new Error("Datei nicht verfügbar");
+        if (mode === "broken") return Uint8Array.of(1, 2, 3).buffer;
+        // Real PNG/JPEG bytes produced by the browser encoder, no external fixtures.
+        const canvas = document.createElement("canvas");
+        canvas.width = index + 2;
+        canvas.height = 3;
+        const ctx = canvas.getContext("2d")!;
+        ctx.fillStyle = "#3498db";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        const mime = extensions[index] === "jpg" ? "image/jpeg" : "image/png";
+        const blob = await new Promise<Blob>((resolve, reject) =>
+          canvas.toBlob((value) => value ? resolve(value) : reject(new Error("Fixture encoding failed")), mime));
+        return blob.arrayBuffer();
       },
       async listenSearchEvents(listeners) {
         if (listenerFailure) throw new Error("listener registration failed");
@@ -687,4 +713,77 @@ test("non-text selection clears cached text preview and reloads on return", asyn
   await rows.nth(0).click();
   await expect.poll(previewRequests).toBe(2);
   await expect(page.locator("#text-preview")).toContainText("Beispieltext");
+});
+
+async function searchImageFixtures(page: import("@playwright/test").Page) {
+  await page.goto("/");
+  await page.locator("#choose-source-nav").click();
+  await page.locator("#query-input").fill("bild");
+  await page.locator("#search-button").click();
+  await expect(page.locator("#status-title")).toContainText(/Datei.* gefunden/);
+}
+
+test("PNG and JPEG previews decode real raster bytes and clear on folder change", async ({ page }) => {
+  await installSearchAdapter(page, {
+    itemCount: 2, names: ["a-bild.png", "b-bild.jpg"],
+    kinds: ["image", "image"], extensions: ["png", "jpg"],
+  });
+  await searchImageFixtures(page);
+  const image = page.locator("#image-preview");
+  await page.locator(".result-row").nth(0).click();
+  await expect(image).toBeVisible();
+  await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(2);
+  const firstUrl = await image.getAttribute("src");
+  expect(firstUrl).toMatch(/^blob:/);
+  await page.locator(".result-row").nth(1).click();
+  await expect(image).toBeVisible();
+  await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(3);
+  expect(await image.getAttribute("src")).not.toBe(firstUrl);
+  const oldUrlRevoked = await page.evaluate(async (url) => {
+    try { await fetch(url!); return false; } catch { return true; }
+  }, firstUrl);
+  expect(oldUrlRevoked).toBe(true);
+  await page.locator("#choose-source-nav").click();
+  await expect(image).toBeHidden();
+  await expect(image).not.toHaveAttribute("src", /.+/);
+});
+
+test("broken or inaccessible image keeps an understandable fallback after rerender", async ({ page }) => {
+  await installSearchAdapter(page, {
+    itemCount: 2, names: ["a-bild.png", "b-bild.jpg"],
+    kinds: ["image", "image"], extensions: ["png", "jpg"],
+    imageModes: ["broken", "denied"],
+  });
+  await searchImageFixtures(page);
+  await page.locator(".result-row").nth(0).click();
+  await expect(page.locator("#preview-summary")).toContainText("Bild nicht lesbar");
+  await expect(page.locator("#image-preview")).toBeHidden();
+  await page.locator(".result-row").nth(0).click();
+  await expect(page.locator("#preview-summary")).toContainText("Bild nicht lesbar");
+  await page.locator(".result-row").nth(1).click();
+  await expect(page.locator("#preview-summary")).toContainText("Datei nicht verfügbar");
+  await expect(page.locator("#image-preview")).toBeHidden();
+  await expect(page.locator("#preview-visual")).toBeVisible();
+});
+
+test("slow raster request cannot overwrite a newer selection", async ({ page }) => {
+  await installSearchAdapter(page, {
+    itemCount: 3, names: ["a-bild.png", "b-bild.png", "c-bild.png"],
+    kinds: ["image", "image", "image"], extensions: ["png", "png", "png"],
+    delayFirstImage: true,
+  });
+  await searchImageFixtures(page);
+  const requests = () => page.evaluate(() =>
+    (window as typeof window & { __imageRequests?: string[] }).__imageRequests ?? []);
+  await page.locator(".result-row").nth(0).click();
+  await expect.poll(requests).toEqual(["invoice-key-0"]);
+  await page.locator(".result-row").nth(1).click();
+  await page.locator(".result-row").nth(2).click();
+  await expect(page.locator("#image-preview")).toBeHidden();
+  await page.evaluate(() =>
+    (window as typeof window & { __releaseImage?: () => void }).__releaseImage?.());
+  await expect(page.locator("#image-preview")).toBeVisible();
+  await expect.poll(() => page.locator("#image-preview").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(4);
+  await expect(page.locator("#preview-name")).toHaveText("c-bild.png");
+  await expect.poll(requests).toEqual(["invoice-key-0", "invoice-key-2"]);
 });

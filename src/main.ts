@@ -414,6 +414,7 @@ let currentZoom = 1;
 let lastPreviewRequest = "";
 let previewGeneration = 0;
 let imageUrl: string | null = null;
+let imageFailure: { caption: string; detail: string } | null = null;
 let imageWorking = false;
 let pendingImage: { root: string; path: string; mime: string; generation: number } | null = null;
 let selectedAction: FileActionKind = "copy";
@@ -726,8 +727,14 @@ function changePreviewRequest(key: string): boolean {
   lastPreviewRequest = key;
   previewGeneration += 1;
   pendingImage = null;
+  imageFailure = null;
   clearImagePreview();
   return true;
+}
+
+function showImageFailure(caption: string, detail: string): void {
+  imageFailure = { caption, detail };
+  renderPreview();
 }
 
 async function drainImagePreview(): Promise<void> {
@@ -753,16 +760,12 @@ async function drainImagePreview(): Promise<void> {
         ui.imagePreview.onerror = () => {
           if (request.generation !== previewGeneration || imageUrl !== url) return;
           clearImagePreview();
-          ui.previewVisual.hidden = false;
-          ui.previewVisual.dataset.caption = "Bild nicht lesbar";
-          ui.previewSummary.textContent += " · Bild nicht lesbar";
+          showImageFailure("Bild nicht lesbar", "Bild nicht lesbar");
         };
         ui.imagePreview.src = url;
       } catch (error) {
         if (request.generation !== previewGeneration) continue;
-        ui.previewVisual.hidden = false;
-        ui.previewVisual.dataset.caption = "Bildvorschau nicht verfügbar";
-        ui.previewSummary.textContent += " · " + safeMessage(error);
+        showImageFailure("Bildvorschau nicht verfügbar", safeMessage(error));
       }
     }
   } finally {
@@ -813,6 +816,10 @@ function renderPreview(): void {
   const changed = changePreviewRequest(requestKey);
   ui.previewVisual.hidden = previewable || !ui.imagePreview.hidden;
   ui.textPreview.hidden = !previewable;
+  if (imageFailure) {
+    ui.previewVisual.dataset.caption = imageFailure.caption;
+    ui.previewSummary.textContent += " · " + imageFailure.detail;
+  }
   if (previewable && rootKey) {
     if (changed) {
       const generation = previewGeneration;
