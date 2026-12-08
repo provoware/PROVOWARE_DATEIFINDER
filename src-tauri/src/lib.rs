@@ -1697,17 +1697,54 @@ async fn process_resources(app: AppHandle) -> Result<serde_json::Value, String> 
     }
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ResultsSelection {
+    session: String,
+    revision: u64,
+    index: u32,
+    selected: bool,
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ResultsPageRequest {
     request_id: u32,
     offset: u32,
+    selection: Option<ResultsSelection>,
 }
 
 #[tauri::command]
 async fn request_results_page(
     window: tauri::WebviewWindow,
     offset: u32,
+) -> Result<serde_json::Value, String> {
+    relay_results_request(window, offset, None).await
+}
+
+#[tauri::command]
+async fn request_results_selection(
+    window: tauri::WebviewWindow,
+    offset: u32,
+    selection: ResultsSelection,
+) -> Result<serde_json::Value, String> {
+    if selection.session.is_empty()
+        || selection.session.len() > 128
+        || selection.revision > 9_007_199_254_740_991
+        || selection.index >= 20_000
+        || offset % 64 != 0
+        || selection.index < offset
+        || selection.index >= offset.saturating_add(64)
+    {
+        return Err("Ungültige Trefferauswahl.".into());
+    }
+    relay_results_request(window, offset, Some(selection)).await
+}
+
+async fn relay_results_request(
+    window: tauri::WebviewWindow,
+    offset: u32,
+    selection: Option<ResultsSelection>,
 ) -> Result<serde_json::Value, String> {
     if window.label() != "results" || offset > 20_000 {
         return Err("Ungültige Trefferanfrage.".into());
@@ -1720,6 +1757,7 @@ async fn request_results_page(
         ResultsPageRequest {
             request_id: id,
             offset,
+            selection,
         },
     ) {
         app.state::<results_broker::ResultsBroker>().clear(id);
@@ -1786,6 +1824,7 @@ pub fn run() {
             cancel_file_action,
             open_results_window,
             request_results_page,
+            request_results_selection,
             respond_results_page,
         ])
         .on_window_event(|window, event| {

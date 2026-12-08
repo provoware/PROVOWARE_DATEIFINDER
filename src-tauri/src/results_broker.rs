@@ -62,6 +62,7 @@ fn valid_page(page: &Value) -> bool {
         "limitReached",
         "rows",
         "theme",
+        "selectionApplied",
     ];
     let row_keys = [
         "index",
@@ -106,6 +107,9 @@ fn valid_page(page: &Value) -> bool {
             .get("theme")
             .and_then(Value::as_str)
             .is_some_and(|s| ["cyan", "purple", "green", "orange"].contains(&s))
+        && object
+            .get("selectionApplied")
+            .is_some_and(|v| v.is_null() || v.is_boolean())
         && rows.len() <= 64
         && rows.iter().all(|row| {
             row.as_object().is_some_and(|r| {
@@ -124,7 +128,7 @@ mod tests {
 
     fn page() -> Value {
         json!({"status":"ok","session":"test","revision":0,"offset":0,"total":0,
-            "nextOffset":null,"searching":false,"limitReached":false,"rows":[],"theme":"cyan"})
+            "nextOffset":null,"searching":false,"limitReached":false,"rows":[],"theme":"cyan","selectionApplied":null})
     }
 
     #[test]

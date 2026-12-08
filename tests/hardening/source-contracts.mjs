@@ -268,7 +268,7 @@ test("all application commands require explicit main-window capabilities", async
     assert.deepEqual(capability.windows, ["main"]);
     assert.equal(capability.remote, undefined);
     assert.equal(capability.webviews, undefined);
-    const allowed = expected.filter((permission) => permission !== "allow-request-results-page" && (!path.endsWith("/mobile.json") || !["allow-open-results-window", "allow-respond-results-page"].includes(permission)));
+    const allowed = expected.filter((permission) => !["allow-request-results-page", "allow-request-results-selection"].includes(permission) && (!path.endsWith("/mobile.json") || !["allow-open-results-window", "allow-respond-results-page"].includes(permission)));
     assert.deepEqual(capability.permissions.filter((permission) => typeof permission === "string" && permission.startsWith("allow-")).sort(), allowed);
   }
   const enabled = JSON.parse(tauriConfig).app.security.capabilities;
@@ -277,7 +277,7 @@ test("all application commands require explicit main-window capabilities", async
 });
 
 
-test("detached window shell has fixed identity and read-only IPC permission", async () => {
+test("detached window shell has fixed identity and bounded page/selection IPC permissions", async () => {
   const page = await readFile("results.html", "utf8");
   const vite = await readFile("vite.config.ts", "utf8");
   assert.match(rust, /async fn open_results_window\(window: tauri::WebviewWindow\)/u);
@@ -293,7 +293,9 @@ test("detached window shell has fixed identity and read-only IPC permission", as
   assert.deepEqual(JSON.parse(tauriConfig).app.security.capabilities.sort(), ["desktop-main", "desktop-results", "mobile-main"]);
   const secondary = JSON.parse(await readFile("src-tauri/capabilities/results.json", "utf8"));
   assert.deepEqual(secondary.windows, ["results"]);
-  assert.deepEqual(secondary.permissions, ["allow-request-results-page"]);
+  assert.deepEqual(secondary.permissions, ["allow-request-results-page", "allow-request-results-selection"]);
+  assert.match(view, /invoke\("request_results_selection", \{ offset, selection \}\)/u);
+  assert.match(frontend, /resolveResultWindowSelection\(/u);
   assert.equal(secondary.remote, undefined);
   assert.equal(secondary.webviews, undefined);
   assert.match(rust, /window\.label\(\) != "results" \|\| offset > 20_000/u);
