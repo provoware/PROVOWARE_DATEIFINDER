@@ -16,6 +16,9 @@ type Theme = "cyan" | "purple" | "green" | "orange";
 type SortMode = "name-asc" | "name-desc" | "size-desc" | "modified-desc";
 type MatchMode = "all" | "any";
 type FileKind = "image" | "document" | "audio" | "text";
+const builtinPresets = { "camera-photos": "Kamerafotos", "all-images": "Alle Bilder", pdf: "Nur PDF", audio: "Alle Audiodateien", documents: "Alle Dokumente" } as const;
+type BuiltinPreset = keyof typeof builtinPresets;
+let activeBuiltinPreset: BuiltinPreset | null = null;
 
 interface PlatformCapabilities {
   platform: string;
@@ -42,6 +45,7 @@ interface SearchRequest {
   sessionId: string;
   rootPathKey: string;
   query: string;
+  builtinPreset?: BuiltinPreset;
   matchMode: MatchMode;
   fileTypes: FileKind[];
   searchContents: boolean;
@@ -649,9 +653,10 @@ function renderMetrics(): void {
     ? Math.round(state.scannedCount / (state.elapsedMs / 1_000)).toLocaleString("de-DE")
     : "–";
   const types = [...state.fileTypes].map((kind) => kindLabels[kind]);
-  ui.metricFilter.textContent = types.length > 0 ? types.join(", ") : "Alle Typen";
+  ui.metricFilter.textContent = activeBuiltinPreset ? builtinPresets[activeBuiltinPreset] : types.length > 0 ? types.join(", ") : "Alle Typen";
   ui.metricFilter.title = `${ui.metricFilter.textContent} · ${state.matchMode === "all" ? "alle Wörter" : "mindestens ein Wort"}`;
-  if (state.searchContents) ui.metricFilter.title += " · Inhaltssuche aktiv (Text bis 256 KB)";
+  if (activeBuiltinPreset) ui.metricFilter.title = `Schnellvorlage: ${builtinPresets[activeBuiltinPreset]} · nur Dateinamen/Pfade und Endungen`;
+  else if (state.searchContents) ui.metricFilter.title += " · Inhaltssuche aktiv (Text bis 256 KB)";
 }
 
 function renderInsights(): void {
@@ -1309,30 +1314,30 @@ function useSourceRoot(root: PickedRoot): void {
 
 let searchStartPending = false;
 
-async function runSearch(): Promise<void> {
+async function runSearch(builtinPreset?: BuiltinPreset): Promise<void> {
   if (searchStartPending) return;
   searchStartPending = true;
   try {
-    await runSearchUnlocked();
+    await runSearchUnlocked(builtinPreset);
   } finally {
     searchStartPending = false;
   }
 }
 
-async function runSearchUnlocked(): Promise<void> {
+async function runSearchUnlocked(builtinPreset?: BuiltinPreset): Promise<void> {
   if (state.fileActionBusy) {
     setStatus("Dateiaktion läuft", "Bitte vor der nächsten Suche die Dateiaktion abschließen.", "warning");
     return;
   }
-  const query = ui.query.value.trim();
-  state.query = query;
+  const query = builtinPreset ? "" : ui.query.value.trim();
+  if (!builtinPreset) state.query = query;
 
   if (!searchEventsAvailable) {
     setStatus("Suche nicht verfügbar", "Die erforderlichen Suchereignisse konnten nicht registriert werden.", "error");
     return;
   }
 
-  if (!query) {
+  if (!query && !builtinPreset) {
     setStatus("Suchbegriff fehlt", "Bitte mindestens ein Wort eingeben.", "error");
     ui.query.focus();
     return;
@@ -1360,8 +1365,11 @@ async function runSearchUnlocked(): Promise<void> {
     await cancelSearch(state.activeSessionId).catch(() => undefined);
   }
 
-  void settings.set("lastQuery", query).then(() => settings.save())
-    .catch((error) => console.warn("Letzte Suche konnte nicht gespeichert werden", error));
+  if (!builtinPreset) {
+    void settings.set("lastQuery", query).then(() => settings.save())
+      .catch((error) => console.warn("Letzte Suche konnte nicht gespeichert werden", error));
+  }
+  activeBuiltinPreset = builtinPreset ?? null;
 
   state.results = [];
   findingsStats = createFindingsStats();
@@ -1377,7 +1385,7 @@ async function runSearchUnlocked(): Promise<void> {
   state.searching = true;
   startProgressTimer();
   render();
-  setStatus("Suche läuft", state.searchContents
+  setStatus("Suche läuft", builtinPreset ? `Schnellvorlage: ${builtinPresets[builtinPreset]} …` : state.searchContents
     ? "Dateinamen und Inhalte lesbarer Textdateien werden geprüft …"
     : "Dateinamen werden geprüft …", "working");
 
@@ -1389,9 +1397,10 @@ async function runSearchUnlocked(): Promise<void> {
       sessionId,
       rootPathKey: state.sourcePathKey,
       query,
-      matchMode: state.matchMode,
-      fileTypes: [...state.fileTypes],
-      searchContents: state.searchContents,
+      ...(builtinPreset ? { builtinPreset } : {}),
+      matchMode: builtinPreset ? "all" : state.matchMode,
+      fileTypes: builtinPreset ? [] : [...state.fileTypes],
+      searchContents: builtinPreset ? false : state.searchContents,
       batchSize: 250,
       maxResults: SEARCH_RESULT_LIMIT,
     });
@@ -1657,6 +1666,14 @@ async function initialize(): Promise<void> {
   byId<HTMLButtonElement>("settings-button").addEventListener("click", showSettings);
   byId<HTMLButtonElement>("nav-settings").addEventListener("click", showSettings);
   ui.presetsQuick.addEventListener("click", showSavedPresets);
+  document.querySelectorAll<HTMLButtonElement>("[data-builtin-preset]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const key = button.dataset.builtinPreset;
+      if (!key || !Object.hasOwn(builtinPresets, key) || state.searching || state.fileActionBusy) return;
+      ui.settingsDialog.close();
+      void runSearch(key as BuiltinPreset);
+    });
+  });
   ui.presetSelect.addEventListener("change", () => renderPresets());
   ui.presetSave.addEventListener("click", async () => {
     const name = (ui.presetName.value.trim() || ui.query.value.trim().slice(0, 48)).trim();

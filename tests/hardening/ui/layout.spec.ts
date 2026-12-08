@@ -856,3 +856,22 @@ for (const outcome of ["success", "cancel", "unsupported"] as const) {
     await expect(page.locator("#selection-summary")).toContainText(outcome === "success" ? "1 Datei ausgewählt" : "2 Dateien ausgewählt");
   });
 }
+
+
+test("built-in PDF search requires approved root and leaves ordinary query intact", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installSearchAdapter(page, { itemCount: 1 });
+  await page.goto("/");
+  await page.locator("#query-input").fill("meine normale Suche");
+  await page.locator("#settings-button").click();
+  await page.locator('[data-builtin-preset="pdf"]').click();
+  await expect(page.locator("#status-title")).toHaveText("Suchort fehlt");
+  expect(await page.evaluate(() => (window as typeof window & { __lastSearchRequest?: unknown }).__lastSearchRequest)).toBeUndefined();
+  await page.locator("#choose-source-nav").click();
+  await page.locator("#settings-button").click();
+  await page.locator('[data-builtin-preset="pdf"]').click();
+  await expect(page.locator("#status-title")).toHaveText("1 Datei gefunden");
+  const request = await page.evaluate(() => (window as typeof window & { __lastSearchRequest?: unknown }).__lastSearchRequest);
+  expect(request).toMatchObject({ rootPathKey: "test-root", query: "", builtinPreset: "pdf", fileTypes: [], searchContents: false });
+  await expect(page.locator("#query-input")).toHaveValue("meine normale Suche");
+});

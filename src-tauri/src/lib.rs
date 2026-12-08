@@ -91,6 +91,8 @@ pub struct SearchRequest {
     pub root_path_key: String,
     pub query: String,
     #[serde(default)]
+    pub builtin_preset: Option<BuiltinPreset>,
+    #[serde(default)]
     pub match_mode: MatchMode,
     #[serde(default)]
     pub file_types: Vec<String>,
@@ -170,6 +172,57 @@ pub struct PlatformCapabilities {
     pub can_reveal_file: bool,
     pub can_search_recursively: bool,
     pub supports_picked_files: bool,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum BuiltinPreset {
+    CameraPhotos,
+    AllImages,
+    Pdf,
+    Audio,
+    Documents,
+}
+
+fn matches_builtin(preset: BuiltinPreset, root: &Path, path: &Path, extension: &str) -> bool {
+    match preset {
+        BuiltinPreset::AllImages => classify(extension) == "image",
+        BuiltinPreset::Pdf => extension.eq_ignore_ascii_case("pdf"),
+        BuiltinPreset::Audio => classify(extension) == "audio",
+        BuiltinPreset::Documents => classify(extension) == "document",
+        BuiltinPreset::CameraPhotos => {
+            if classify(extension) != "image" || extension.eq_ignore_ascii_case("svg") {
+                return false;
+            }
+            let name = path
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_ascii_lowercase();
+            let camera_name = ["img", "dsc", "dscn", "pxl", "dji", "dcim", "photo", "foto"]
+                .iter()
+                .any(|prefix| {
+                    name.strip_prefix(prefix).is_some_and(|suffix| {
+                        suffix.starts_with(['_', '-'])
+                            || suffix.starts_with(|character: char| character.is_ascii_digit())
+                    })
+                });
+            let photo_folder = |name: &std::ffi::OsStr| {
+                matches!(
+                    name.to_string_lossy().to_lowercase().as_str(),
+                    "dcim" | "pictures" | "photos" | "bilder" | "fotos" | "camera" | "kamera"
+                )
+            };
+            let in_photo_folder = root.file_name().is_some_and(photo_folder)
+                || path
+                    .parent()
+                    .and_then(|parent| parent.strip_prefix(root).ok())
+                    .is_some_and(|relative| {
+                        relative.components().any(|part| photo_folder(part.as_os_str()))
+                    });
+            camera_name || in_photo_folder
+        }
+    }
 }
 
 fn normalize_query(query: &str) -> Vec<String> {
@@ -469,6 +522,7 @@ struct ScanFilters<'a> {
     match_mode: MatchMode,
     file_types: &'a HashSet<String>,
     search_contents: bool,
+    builtin_preset: Option<BuiltinPreset>,
 }
 
 fn scan_directory<F>(
@@ -573,6 +627,12 @@ where
                 .unwrap_or_default();
             if !filters.file_types.is_empty() && !filters.file_types.contains(classify(&extension))
             {
+                continue;
+            }
+
+            if filters.builtin_preset.is_some_and(|preset| {
+                !matches_builtin(preset, &canonical_root, &entry.path(), &extension)
+            }) {
                 continue;
             }
 
@@ -757,7 +817,15 @@ fn start_search(
 
     let batch_size = request.batch_size.clamp(10, 500);
     let max_results = request.max_results.clamp(1, 250_000);
-    let tokens = validate_query(&request.query)?;
+    let builtin_preset = request.builtin_preset;
+    let tokens = if builtin_preset.is_some() {
+        if !request.query.is_empty() || request.search_contents || !request.file_types.is_empty() {
+            return Err("Schnellvorlagen dürfen nicht mit anderen Suchfiltern vermischt werden.".into());
+        }
+        Vec::new()
+    } else {
+        validate_query(&request.query)?
+    };
     let file_types = validate_file_types(&request.file_types)?;
     let match_mode = request.match_mode;
     let search_contents = request.search_contents;
@@ -795,6 +863,7 @@ fn start_search(
                 match_mode,
                 file_types: &file_types,
                 search_contents,
+                builtin_preset,
             },
             batch_size,
             max_results,
@@ -1551,6 +1620,53 @@ mod tests {
     }
 
     #[test]
+    fn builtins_match_extensions_and_camera_patterns() {
+        use super::{matches_builtin, BuiltinPreset};
+        let root = std::path::Path::new("/chosen");
+        let matches = |preset, relative: &str, extension| {
+            matches_builtin(preset, root, &root.join(relative), extension)
+        };
+        assert!(matches(BuiltinPreset::Pdf, "rechnung.PDF", "PDF"));
+        assert!(!matches(BuiltinPreset::Pdf, "pdf-notes.txt", "txt"));
+        assert!(matches(BuiltinPreset::CameraPhotos, "IMG_001.JPG", "JPG"));
+        assert!(matches(BuiltinPreset::CameraPhotos, "DSCN1234.jpg", "jpg"));
+        assert!(matches(BuiltinPreset::CameraPhotos, "Pictures/holiday.png", "png"));
+        assert!(matches(BuiltinPreset::CameraPhotos, "DCIM/100MEDIA/a.jpg", "jpg"));
+        assert!(!matches(BuiltinPreset::CameraPhotos, "IMG_001.txt", "txt"));
+        assert!(!matches(BuiltinPreset::CameraPhotos, "picturesque/a.png", "png"));
+        assert!(!matches(BuiltinPreset::CameraPhotos, "Pictures/icon.svg", "svg"));
+        assert!(matches(BuiltinPreset::AllImages, "icon.svg", "svg"));
+        assert!(matches(BuiltinPreset::Audio, "sound.wav", "wav"));
+        assert!(matches(BuiltinPreset::Documents, "letter.odt", "odt"));
+    }
+
+    #[test]
+    fn builtin_scan_respects_result_cap_and_cancel() {
+        use super::BuiltinPreset;
+        let root = temp_test_dir("builtin");
+        fs::write(root.join("a.pdf"), b"a").unwrap();
+        fs::write(root.join("b.PDF"), b"b").unwrap();
+        fs::write(root.join("pdf.txt"), b"c").unwrap();
+        let cancelled = AtomicBool::new(false);
+        let types = HashSet::new();
+        let filters = || ScanFilters {
+            tokens: &[],
+            match_mode: MatchMode::All,
+            file_types: &types,
+            search_contents: false,
+            builtin_preset: Some(BuiltinPreset::Pdf),
+        };
+        let outcome = scan_directory(root.clone(), filters(), 2, 1, &cancelled, |_| {});
+        assert_eq!(outcome.result_count, 1);
+        assert!(outcome.limit_reached);
+        cancelled.store(true, Ordering::Relaxed);
+        let outcome = scan_directory(root.clone(), filters(), 2, 10, &cancelled, |_| {});
+        assert!(outcome.cancelled);
+        assert_eq!(outcome.result_count, 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn tokenizes_and_matches_all_terms() {
         let tokens = normalize_query("Urlaub 2025");
         assert!(matches_name(
@@ -1624,6 +1740,7 @@ mod tests {
                 match_mode: MatchMode::All,
                 file_types: &HashSet::new(),
                 search_contents: false,
+                builtin_preset: None,
             },
             2,
             3,
@@ -1658,6 +1775,7 @@ mod tests {
                 match_mode: MatchMode::All,
                 file_types: &HashSet::new(),
                 search_contents: false,
+                builtin_preset: None,
             },
             500,
             1_000,
@@ -1687,6 +1805,7 @@ mod tests {
                 match_mode: MatchMode::All,
                 file_types: &HashSet::new(),
                 search_contents: false,
+                builtin_preset: None,
             },
             2,
             10,
@@ -1714,6 +1833,7 @@ mod tests {
                 match_mode: MatchMode::All,
                 file_types: &HashSet::new(),
                 search_contents: false,
+                builtin_preset: None,
             },
             2,
             10,
@@ -1779,6 +1899,7 @@ mod tests {
                 match_mode: MatchMode::Any,
                 file_types: &types,
                 search_contents: false,
+                builtin_preset: None,
             },
             10,
             100,
@@ -1822,6 +1943,7 @@ mod tests {
                 match_mode: MatchMode::All,
                 file_types: &HashSet::new(),
                 search_contents: true,
+                builtin_preset: None,
             },
             10,
             100,

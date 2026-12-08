@@ -153,6 +153,13 @@
         <label class="settings-checkbox" for="settings-content-search">Inhaltssuche <input id="settings-content-search" type="checkbox" /> Auch Textdateien durchsuchen (bis 256 KB; kann länger dauern)</label>
         <label for="settings-zoom">Anzeigegröße <select id="settings-zoom"><option value="0.8">80 %</option><option value="0.9">90 %</option><option value="1" selected>100 % (Standard)</option><option value="1.1">110 %</option><option value="1.2">120 %</option><option value="1.3">130 %</option><option value="1.4">140 %</option><option value="1.5">150 %</option></select></label>
         <p>Mit Strg + Mausrad lässt sich die gesamte Oberfläche vergrößern und verkleinern. Strg + 0 stellt 100 % wieder her.</p>
+        <section class="preset-settings" aria-labelledby="builtin-preset-title">
+          <h3 id="builtin-preset-title">Schnellsuche – ein Klick</h3>
+          <p>Durchsucht nur den bereits gewählten Ordner. Eigene Suchwörter und gespeicherte Vorlagen bleiben unverändert.</p>
+          <div class="preset-actions"><button type="button" data-builtin-preset="camera-photos">Kamerafotos</button><button type="button" data-builtin-preset="all-images">Alle Bilder</button></div>
+          <div class="preset-actions"><button type="button" data-builtin-preset="pdf">Nur PDF</button><button type="button" data-builtin-preset="audio">Alle Audiodateien</button><button type="button" data-builtin-preset="documents">Alle Dokumente</button></div>
+          <p>Kamerafotos: Bilddateien mit typischen Kamera-Dateinamen oder in Fotoordnern. Keine EXIF-Prüfung.</p>
+        </section>
         <section class="preset-settings" aria-labelledby="preset-title">
           <h3 id="preset-title">Gespeicherte Suchen</h3>
           <p>Suchwörter, Wortverknüpfung und Dateitypen mit einem Namen wiederverwenden.</p>
