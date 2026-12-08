@@ -42,6 +42,7 @@
     "allow-execute-file-action",
     "allow-recover-trashed-copy",
     "allow-cancel-file-action",
-    "allow-open-results-window"
+    "allow-open-results-window",
+    "allow-respond-results-page"
   ]
 }

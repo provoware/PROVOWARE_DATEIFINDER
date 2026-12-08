@@ -5,6 +5,7 @@ mod image_preview;
 #[cfg(target_os = "linux")]
 mod preview_cache;
 mod quick_notes;
+mod results_broker;
 #[cfg(target_os = "linux")]
 mod resources;
 #[cfg(target_os = "linux")]
@@ -1673,7 +1674,6 @@ async fn open_results_window(window: tauri::WebviewWindow) -> Result<(), String>
     }
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 #[tauri::command]
 async fn process_resources(app: AppHandle) -> Result<serde_json::Value, String> {
     #[cfg(target_os = "linux")]
@@ -1697,6 +1697,58 @@ async fn process_resources(app: AppHandle) -> Result<serde_json::Value, String> 
     }
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ResultsPageRequest {
+    request_id: u32,
+    offset: u32,
+}
+
+#[tauri::command]
+async fn request_results_page(
+    window: tauri::WebviewWindow,
+    offset: u32,
+) -> Result<serde_json::Value, String> {
+    if window.label() != "results" || offset > 20_000 {
+        return Err("Ungültige Trefferanfrage.".into());
+    }
+    let app = window.app_handle().clone();
+    let (id, receiver) = app.state::<results_broker::ResultsBroker>().begin()?;
+    if let Err(error) = app.emit_to(
+        tauri::EventTarget::webview_window("main"),
+        "results-page-request",
+        ResultsPageRequest { request_id: id, offset },
+    ) {
+        app.state::<results_broker::ResultsBroker>().clear(id);
+        return Err(error.to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = receiver
+            .recv_timeout(Duration::from_secs(3))
+            .map_err(|_| "Trefferfenster: Hauptfenster antwortet nicht.".to_string());
+        app.state::<results_broker::ResultsBroker>().clear(id);
+        result
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+fn respond_results_page(
+    window: tauri::WebviewWindow,
+    request_id: u32,
+    page: serde_json::Value,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Trefferantwort nur aus dem Hauptfenster.".into());
+    }
+    window
+        .app_handle()
+        .state::<results_broker::ResultsBroker>()
+        .reply(request_id, page)
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(target_os = "linux")]
@@ -1706,6 +1758,7 @@ pub fn run() {
         .manage(AllowedRoots::default())
         .manage(FileActionRegistry::default())
         .manage(QuickNoteLock::default())
+        .manage(results_broker::ResultsBroker::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_store::Builder::default().build())
@@ -1729,6 +1782,8 @@ pub fn run() {
             recover_trashed_copy,
             cancel_file_action,
             open_results_window,
+            request_results_page,
+            respond_results_page,
         ])
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {

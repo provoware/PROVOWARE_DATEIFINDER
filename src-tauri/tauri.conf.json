@@ -29,7 +29,8 @@
       "csp": "default-src 'self'; img-src 'self' asset: data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src ipc: http://ipc.localhost",
       "capabilities": [
         "desktop-main",
-        "mobile-main"
+        "mobile-main",
+        "desktop-results"
       ]
     }
   },
