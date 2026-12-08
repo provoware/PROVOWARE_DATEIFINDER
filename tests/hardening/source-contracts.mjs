@@ -268,9 +268,24 @@ test("all application commands require explicit main-window capabilities", async
     assert.deepEqual(capability.windows, ["main"]);
     assert.equal(capability.remote, undefined);
     assert.equal(capability.webviews, undefined);
-    assert.deepEqual(capability.permissions.filter((permission) => typeof permission === "string" && permission.startsWith("allow-")).sort(), expected);
+    const allowed = path.endsWith("/mobile.json") ? expected.filter((permission) => permission !== "allow-open-results-window") : expected;
+    assert.deepEqual(capability.permissions.filter((permission) => typeof permission === "string" && permission.startsWith("allow-")).sort(), allowed);
   }
   const enabled = JSON.parse(tauriConfig).app.security.capabilities;
   assert.ok(enabled.includes("desktop-main"));
   assert.ok(enabled.includes("mobile-main"));
+});
+
+
+test("detached window shell has fixed identity and no frontend IPC permissions", async () => {
+  const page = await readFile("results.html", "utf8");
+  const vite = await readFile("vite.config.ts", "utf8");
+  assert.match(rust, /async fn open_results_window\(window: tauri::WebviewWindow\)/u);
+  assert.match(rust, /window\.label\(\) != "main"/u);
+  assert.match(rust, /get_webview_window\("results"\)/u);
+  assert.match(rust, /tauri::WebviewUrl::App\("results\.html"\.into\(\)\)/u);
+  assert.match(vite, /results: "results\.html"/u);
+  assert.match(page, /Noch nicht verbunden/u);
+  assert.doesNotMatch(page, /<script\b/u);
+  assert.deepEqual(JSON.parse(tauriConfig).app.security.capabilities.sort(), ["desktop-main", "mobile-main"]);
 });

@@ -1636,7 +1636,38 @@ async fn export_search_presets(app: AppHandle, contents: String) -> Result<bool,
     Ok(true)
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
+// The only allowed secondary window is a fixed local asset. No caller-supplied URL.
+#[tauri::command]
+async fn open_results_window(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Trefferfenster darf nur aus dem Hauptfenster geöffnet werden.".into());
+    }
+    #[cfg(desktop)]
+    {
+        let app = window.app_handle();
+        if let Some(existing) = app.get_webview_window("results") {
+            existing.unminimize().map_err(|error| error.to_string())?;
+            return existing.set_focus().map_err(|error| error.to_string());
+        }
+        tauri::WebviewWindowBuilder::new(
+            app,
+            "results",
+            tauri::WebviewUrl::App("results.html".into()),
+        )
+        .title("DateiFinder – Treffer")
+        .inner_size(1000.0, 680.0)
+        .min_inner_size(480.0, 320.0)
+        .resizable(true)
+        .build()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+    }
+    #[cfg(not(desktop))]
+    {
+        Err("Ein eigenes Trefferfenster ist nur am Desktop verfügbar.".into())
+    }
+}
+
 #[tauri::command]
 async fn process_resources(app: AppHandle) -> Result<serde_json::Value, String> {
     #[cfg(target_os = "linux")]
@@ -1660,6 +1691,7 @@ async fn process_resources(app: AppHandle) -> Result<serde_json::Value, String> 
     }
 }
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(target_os = "linux")]
@@ -1691,7 +1723,16 @@ pub fn run() {
             execute_file_action,
             recover_trashed_copy,
             cancel_file_action,
+            open_results_window,
         ])
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                #[cfg(desktop)]
+                if let Some(results) = window.app_handle().get_webview_window("results") {
+                    let _ = results.close();
+                }
+            }
+        })
         .run(tauri::generate_context!())
         .expect("DateiFinder konnte nicht gestartet werden");
 }
