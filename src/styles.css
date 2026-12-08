@@ -1028,6 +1028,7 @@ button:disabled {
 
 .preview-media { display: grid; min-width: 0; min-height: 0; }
 .preview-media > * { grid-area: 1 / 1; min-height: 0; }
+.image-preview { width: calc(100% - 16px); height: 100%; margin: 0 8px; object-fit: contain; border-radius: 6px; background: rgba(0, 10, 15, 0.64); }
 .text-preview {
   overflow: auto;
   margin: 0 8px;

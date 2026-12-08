@@ -252,6 +252,7 @@ interface BrowserTestAdapter {
   inspectSavedRoot(path: string): Promise<boolean>;
   restoreSavedRoot(path: string): Promise<PickedRoot>;
   previewText(rootPathKey: string, pathKey: string): Promise<string>;
+  previewImage(rootPathKey: string, pathKey: string): Promise<ArrayBuffer>;
   importSearchPresets(): Promise<string | null>;
   exportSearchPresets(contents: string): Promise<boolean>;
   executeFileAction(request: FileActionRequest): Promise<FileActionResult | null>;
@@ -292,6 +293,11 @@ async function restoreSavedRoot(path: string): Promise<PickedRoot> {
 async function previewText(rootPathKey: string, pathKey: string): Promise<string> {
   if (browserTestAdapter?.previewText) return browserTestAdapter.previewText(rootPathKey, pathKey);
   return invoke<string>("preview_text", { rootPathKey, pathKey });
+}
+
+async function previewImage(rootPathKey: string, pathKey: string): Promise<ArrayBuffer> {
+  if (browserTestAdapter?.previewImage) return browserTestAdapter.previewImage(rootPathKey, pathKey);
+  return invoke<ArrayBuffer>("preview_image", { rootPathKey, pathKey });
 }
 
 async function importSearchPresets(): Promise<string | null> {
@@ -406,6 +412,10 @@ let insightsOpen = false;
 let searchPresets: SearchPreset[] = [];
 let currentZoom = 1;
 let lastPreviewRequest = "";
+let previewGeneration = 0;
+let imageUrl: string | null = null;
+let imageWorking = false;
+let pendingImage: { root: string; path: string; mime: string; generation: number } | null = null;
 let selectedAction: FileActionKind = "copy";
 let activeFileActionSession: string | null = null;
 
@@ -503,6 +513,7 @@ const ui = {
   searchHelp: byId<HTMLDialogElement>("search-help-dialog"),
   previewName: byId<HTMLElement>("preview-name"),
   previewVisual: byId<HTMLElement>("preview-visual"),
+  imagePreview: byId<HTMLImageElement>("image-preview"),
   textPreview: byId<HTMLElement>("text-preview"),
   previewSummary: byId<HTMLElement>("preview-summary"),
   previewPath: byId<HTMLElement>("preview-path"),
@@ -701,10 +712,68 @@ function selectedFiles(): FileEntry[] {
   return state.results.filter((item) => state.selectedIds.has(item.id));
 }
 
+function clearImagePreview(): void {
+  ui.imagePreview.hidden = true;
+  ui.imagePreview.onload = null;
+  ui.imagePreview.onerror = null;
+  ui.imagePreview.removeAttribute("src");
+  if (imageUrl) URL.revokeObjectURL(imageUrl);
+  imageUrl = null;
+}
+
+function changePreviewRequest(key: string): boolean {
+  if (lastPreviewRequest === key) return false;
+  lastPreviewRequest = key;
+  previewGeneration += 1;
+  pendingImage = null;
+  clearImagePreview();
+  return true;
+}
+
+async function drainImagePreview(): Promise<void> {
+  if (imageWorking) return;
+  imageWorking = true;
+  try {
+    while (pendingImage) {
+      const request = pendingImage;
+      pendingImage = null;
+      try {
+        const bytes = await previewImage(request.root, request.path);
+        if (request.generation !== previewGeneration) continue;
+        if (!(bytes instanceof ArrayBuffer) || bytes.byteLength === 0 || bytes.byteLength > 4 * 1024 * 1024) {
+          throw new Error("Ungültige Bilddaten.");
+        }
+        const url = URL.createObjectURL(new Blob([bytes], { type: request.mime }));
+        imageUrl = url;
+        ui.imagePreview.onload = () => {
+          if (request.generation !== previewGeneration || imageUrl !== url) return;
+          ui.imagePreview.hidden = false;
+          ui.previewVisual.hidden = true;
+        };
+        ui.imagePreview.onerror = () => {
+          if (request.generation !== previewGeneration || imageUrl !== url) return;
+          clearImagePreview();
+          ui.previewVisual.hidden = false;
+          ui.previewVisual.dataset.caption = "Bild nicht lesbar";
+          ui.previewSummary.textContent += " · Bild nicht lesbar";
+        };
+        ui.imagePreview.src = url;
+      } catch (error) {
+        if (request.generation !== previewGeneration) continue;
+        ui.previewVisual.hidden = false;
+        ui.previewVisual.dataset.caption = "Bildvorschau nicht verfügbar";
+        ui.previewSummary.textContent += " · " + safeMessage(error);
+      }
+    }
+  } finally {
+    imageWorking = false;
+  }
+}
+
 function renderPreview(): void {
   const file = currentPreview();
   if (!file) {
-    lastPreviewRequest = "";
+    changePreviewRequest("");
     ui.previewVisual.hidden = false;
     ui.textPreview.hidden = true;
     ui.textPreview.textContent = "";
@@ -737,27 +806,32 @@ function renderPreview(): void {
 
   const previewable = new Set(["txt", "md", "csv", "json", "log", "ini", "toml", "yaml", "yml", "xml", "html", "htm", "css", "js", "ts", "py", "rs", "sh", "conf"])
     .has(file.extension.toLowerCase());
-  ui.previewVisual.hidden = previewable;
+  const extension = file.extension.toLowerCase();
+  const imageMime = extension === "png" ? "image/png" : ["jpg", "jpeg"].includes(extension) ? "image/jpeg" : null;
+  const rootKey = state.sourcePathKey;
+  const requestKey = rootKey ? JSON.stringify([rootKey, file.pathKey, file.sizeBytes, file.modifiedAt, extension]) : "";
+  const changed = changePreviewRequest(requestKey);
+  ui.previewVisual.hidden = previewable || !ui.imagePreview.hidden;
   ui.textPreview.hidden = !previewable;
-  if (previewable && state.sourcePathKey) {
-    const rootKey = state.sourcePathKey;
-    const requestKey = `${rootKey}|${file.pathKey}`;
-    if (lastPreviewRequest !== requestKey) {
-      lastPreviewRequest = requestKey;
+  if (previewable && rootKey) {
+    if (changed) {
+      const generation = previewGeneration;
       ui.textPreview.textContent = "Textvorschau wird geladen …";
       void previewText(rootKey, file.pathKey).then((content) => {
-        if (lastPreviewRequest !== requestKey) return;
+        if (generation !== previewGeneration) return;
         ui.textPreview.textContent = content.length > 20_000
-          ? `${content.slice(0, 20_000)}\n\n… Vorschau auf 20.000 Zeichen gekürzt.`
+          ? content.slice(0, 20_000) + "\n\n… Vorschau auf 20.000 Zeichen gekürzt."
           : content || "Diese Datei ist leer.";
       }).catch((error) => {
-        if (lastPreviewRequest === requestKey) ui.textPreview.textContent = `Textvorschau nicht verfügbar: ${safeMessage(error)}`;
+        if (generation === previewGeneration) ui.textPreview.textContent = "Textvorschau nicht verfügbar: " + safeMessage(error);
       });
     }
   } else {
-    // Beim Wechsel zu Nicht-Text das veraltete Vorschaumerkmal löschen.
-    lastPreviewRequest = "";
     ui.textPreview.textContent = "";
+    if (imageMime && rootKey && changed) {
+      pendingImage = { root: rootKey, path: file.pathKey, mime: imageMime, generation: previewGeneration };
+      void drainImagePreview();
+    }
   }
 }
 

@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 mod file_actions;
+#[cfg(any(target_os = "linux", test))]
+mod image_preview;
 mod quick_notes;
 use file_actions::{
     perform_file_action, valid_name, valid_session_id, ActionKind, ActionOptions, MAX_ACTION_FILES,
@@ -843,6 +845,48 @@ fn preview_text(
     bounded_utf8_text(&file)
 }
 
+// Limit expensive image reads even if a malformed client bypasses UI scheduling.
+#[cfg(target_os = "linux")]
+static IMAGE_PREVIEW_BUSY: AtomicBool = AtomicBool::new(false);
+
+#[cfg(target_os = "linux")]
+struct ImagePreviewGuard;
+
+#[cfg(target_os = "linux")]
+impl Drop for ImagePreviewGuard {
+    fn drop(&mut self) {
+        IMAGE_PREVIEW_BUSY.store(false, Ordering::Release);
+    }
+}
+
+#[tauri::command]
+async fn preview_image(
+    allowed_roots: State<'_, AllowedRoots>,
+    root_path_key: String,
+    path_key: String,
+) -> Result<tauri::ipc::Response, String> {
+    #[cfg(target_os = "linux")]
+    {
+        if IMAGE_PREVIEW_BUSY.swap(true, Ordering::AcqRel) {
+            return Err("Eine Bildvorschau wird bereits geladen.".into());
+        }
+        let guard = ImagePreviewGuard;
+        let roots = allowed_roots.inner().clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let _guard = guard;
+            let file = validated_allowed_file(&roots, &root_path_key, &path_key)?;
+            image_preview::read_raster(&file).map(tauri::ipc::Response::new)
+        })
+        .await
+        .map_err(|error| format!("Bildvorschau konnte nicht abgeschlossen werden: {error}"))?
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (allowed_roots, root_path_key, path_key);
+        Err("Bildvorschau wird auf dieser Plattform noch nicht unterstützt.".into())
+    }
+}
+
 #[tauri::command]
 async fn execute_file_action(
     app: AppHandle,
@@ -1220,6 +1264,7 @@ pub fn run() {
             open_file,
             reveal_file,
             preview_text,
+            preview_image,
             export_results,
             append_quick_note,
             import_search_presets,
