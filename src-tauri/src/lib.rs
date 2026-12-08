@@ -1159,7 +1159,10 @@ async fn trash_preview_file(
     if !confirmed {
         return Ok(None);
     }
-    let data_dir = app.path().app_data_dir().map_err(|error| error.to_string())?;
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
         let journal = trash_journal::TrashJournal::prepare(
             &data_dir, &guard.id, &root, &path, &expected,

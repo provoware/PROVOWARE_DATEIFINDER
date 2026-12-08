@@ -5,7 +5,7 @@ use std::{
     io::{self, Write},
     os::unix::{
         ffi::OsStrExt,
-        fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+        fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     },
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
@@ -39,8 +39,8 @@ fn path_hex(path: &Path) -> String {
 }
 
 fn private_directory(directory: &Path) -> io::Result<()> {
-    match fs::create_dir(directory) {
-        Ok(()) => fs::set_permissions(directory, fs::Permissions::from_mode(0o700))?,
+    match fs::DirBuilder::new().mode(0o700).create(directory) {
+        Ok(()) => {}
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
         Err(error) => return Err(error),
     }
@@ -148,7 +148,10 @@ mod tests {
         let before: serde_json::Value =
             serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
         assert_eq!(before["status"], "pending");
-        assert!(before["originalPathHex"].as_str().unwrap().ends_with("61ff"));
+        assert!(before["originalPathHex"]
+            .as_str()
+            .unwrap()
+            .ends_with("61ff"));
         assert_eq!(fs::metadata(&record_path).unwrap().mode() & 0o077, 0);
         assert!(TrashJournal::prepare(root, "action-1", root, &path, "identity").is_err());
         journal.finish(true).unwrap();
