@@ -31,7 +31,7 @@ test("TXT export distinguishes literal backslashes from encoded controls", () =>
 
 async function installSearchAdapter(
   page: import("@playwright/test").Page,
-  options: { listenerFailure?: boolean; itemCount?: number; limitReached?: boolean; reportedResultCount?: number; kinds?: string[]; sizes?: number[]; modifiedTimes?: (number | null)[]; createdTimes?: (number | null)[]; ownerUids?: (number | null)[]; folders?: string[]; names?: string[]; extensions?: string[]; previewContent?: string; imageModes?: ("valid" | "broken" | "denied")[]; delayFirstImage?: boolean; actionDelayMs?: number; linuxTrash?: "success" | "cancel" | "unsupported"; resources?: boolean; resize?: boolean } = {},
+  options: { listenerFailure?: boolean; itemCount?: number; limitReached?: boolean; reportedResultCount?: number; kinds?: string[]; sizes?: number[]; modifiedTimes?: (number | null)[]; createdTimes?: (number | null)[]; ownerUids?: (number | null)[]; folders?: string[]; names?: string[]; extensions?: string[]; previewContent?: string; imageModes?: ("valid" | "broken" | "denied")[]; delayFirstImage?: boolean; actionDelayMs?: number; linuxTrash?: "success" | "cancel" | "unsupported"; resources?: boolean; resize?: boolean; detachedWindow?: boolean } = {},
 ) {
   await page.addInitScript((testOptions) => {
     const {
@@ -54,11 +54,14 @@ async function installSearchAdapter(
       linuxTrash,
       resources = false,
       resize = false,
+      detachedWindow = false,
     } = testOptions;
     const runtime = window as typeof window & {
       __lastSearchRequest?: unknown;
       __resourceCalls?: number;
       __resizeDirections?: string[];
+      __detachedOpens?: number;
+      __releaseDetachedOpen?: (fail: boolean) => void;
       __resourceVisible?: boolean;
       __previewRequests?: number;
       __imageRequests?: string[];
@@ -76,7 +79,7 @@ async function installSearchAdapter(
     window.__DATEIFINDER_TEST_ADAPTER__ = {
       async getPlatformCapabilities() {
         return {
-          platform: linuxTrash || resources || resize ? "linux" : "browser-test",
+          platform: linuxTrash || resources || resize || detachedWindow ? "linux" : "browser-test",
           canPickFolder: true,
           canOpenFile: false,
           canRevealFile: false,
@@ -84,6 +87,13 @@ async function installSearchAdapter(
           supportsPickedFiles: false,
         };
       },
+      ...(detachedWindow ? {
+        async openResultsWindow() {
+          runtime.__detachedOpens = (runtime.__detachedOpens ?? 0) + 1;
+          const fail = await new Promise<boolean>((resolve) => { runtime.__releaseDetachedOpen = resolve; });
+          if (fail) throw new Error("Testfenster nicht verfügbar");
+        },
+      } : {}),
       ...(resize ? {
         async startResizeDragging(direction: string) {
           (runtime.__resizeDirections ??= []).push(direction);
@@ -1163,4 +1173,46 @@ test("detached results authority rejects obsolete pages after selection, order a
   authority.reset();
   expect(authority.describe()).toMatchObject({ session: "session-2", revision: 0, total: 0 });
   expect(authority.readPage(old)).toEqual({ status: "stale" });
+});
+
+
+test("detached window button is desktop-only, single-flight and recovers after failure", async ({ page }) => {
+  await installSearchAdapter(page, { detachedWindow: true });
+  await page.goto("/");
+  const open = page.getByRole("button", { name: "Trefferfenster öffnen" });
+  await expect(open).toBeHidden();
+  await page.locator("#choose-source-nav").click();
+  await page.locator("#query-input").fill("rechnung 2025");
+  await page.locator("#search-button").click();
+  await expect(page.locator("#status-title")).toHaveText("1 Datei gefunden");
+  await expect(open).toBeVisible();
+  for (const theme of themes) {
+    await page.locator("#theme-select").selectOption(theme);
+    await expect(open).toBeVisible();
+  }
+  await open.focus();
+  await expect(open).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(open).toBeDisabled();
+  await page.evaluate(() => document.getElementById("open-results-window")?.click());
+  await expect.poll(() => page.evaluate(() => (window as any).__detachedOpens)).toBe(1);
+  await page.evaluate(() => (window as any).__releaseDetachedOpen(true));
+  await expect(page.locator("#status-title")).toHaveText("Trefferfenster nicht geöffnet");
+  await expect(open).toBeEnabled();
+  await open.click();
+  await expect.poll(() => page.evaluate(() => (window as any).__detachedOpens)).toBe(2);
+  await page.evaluate(() => (window as any).__releaseDetachedOpen(false));
+  await expect(open).toBeEnabled();
+  await page.setViewportSize({ width: 640, height: 480 });
+  await expect(open).toBeVisible();
+});
+
+test("detached window button stays hidden without desktop support", async ({ page }) => {
+  await installSearchAdapter(page);
+  await page.goto("/");
+  await page.locator("#choose-source-nav").click();
+  await page.locator("#query-input").fill("rechnung 2025");
+  await page.locator("#search-button").click();
+  await expect(page.locator("#status-title")).toHaveText("1 Datei gefunden");
+  await expect(page.locator("#open-results-window")).toBeHidden();
 });
