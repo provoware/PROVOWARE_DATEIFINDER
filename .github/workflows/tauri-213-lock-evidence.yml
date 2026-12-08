@@ -15,19 +15,24 @@ jobs:
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
         with:
           toolchain: 1.98.1
-      - name: Resolve Cargo lock with minimal update
+      - name: Verify generated Rust lock
         run: |
-          set -euo pipefail
-          cargo update --manifest-path src-tauri/Cargo.toml -p tauri -p tauri-build -p tauri-plugin-dialog
+          echo '931fa27f9f882bdbacd77983b0bb748240b59f3b04db1ffa4847aaecfed2a6e8  src-tauri/Cargo.lock' | sha256sum --check
           cargo metadata --locked --no-deps --format-version 1 --manifest-path src-tauri/Cargo.toml > /tmp/metadata.json
-          sha256sum src-tauri/Cargo.lock
-          git diff --stat -- src-tauri/Cargo.lock
-      - name: Attach lock evidence
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22.23.2'
+      - name: Resolve npm lock
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          sha256sum package-lock.json
+          git diff --stat -- package-lock.json
+      - name: Attach npm lock evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: cargo-lock-213
-          path: src-tauri/Cargo.lock
+          name: npm-lock-213
+          path: package-lock.json
           retention-days: 2
           if-no-files-found: error
       - name: Emit lock diff for review
-        run: git diff --no-color -- src-tauri/Cargo.lock
+        run: git diff --no-color -- package-lock.json
