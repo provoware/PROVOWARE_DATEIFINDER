@@ -116,7 +116,12 @@ impl PreviewCache {
     }
 
     pub(crate) fn put(&mut self, key: CacheKey, bytes: &[u8]) {
-        if bytes.is_empty() || bytes.len() > MAX_ENTRY || !self.enough_free_space() {
+        let enough_space = self.enough_free_space();
+        self.put_if_space(key, bytes, enough_space);
+    }
+
+    fn put_if_space(&mut self, key: CacheKey, bytes: &[u8], enough_space: bool) {
+        if bytes.is_empty() || bytes.len() > MAX_ENTRY || !enough_space {
             return;
         }
         let index = self
@@ -137,11 +142,7 @@ impl PreviewCache {
         };
         // Invalidate before writing; partial writes can never become cache hits.
         self.slots[index] = None;
-        if self
-            .file
-            .write_all_at(bytes, Self::offset(index))
-            .is_err()
-        {
+        if self.file.write_all_at(bytes, Self::offset(index)).is_err() {
             return;
         }
         let touched = self.tick();
@@ -179,13 +180,10 @@ mod tests {
     #[test]
     fn least_recently_used_slot_is_replaced_and_file_stays_bounded() {
         let mut cache = PreviewCache::new(tempfile::tempfile().unwrap(), 2);
-        // The real reserve may be unavailable on a full test filesystem.
-        // The cache must then fail open, not silently report this test as PASS.
-        assert!(cache.enough_free_space(), "cache test needs 260 MiB free");
-        cache.put(key("a"), b"aaa");
-        cache.put(key("b"), b"bbb");
+        cache.put_if_space(key("a"), b"aaa", true);
+        cache.put_if_space(key("b"), b"bbb", true);
         assert_eq!(cache.get(&key("a")).as_deref(), Some(&b"aaa"[..]));
-        cache.put(key("c"), b"ccc");
+        cache.put_if_space(key("c"), b"ccc", true);
         assert!(cache.get(&key("b")).is_none());
         assert_eq!(cache.get(&key("a")).as_deref(), Some(&b"aaa"[..]));
         assert_eq!(cache.get(&key("c")).as_deref(), Some(&b"ccc"[..]));
@@ -196,16 +194,63 @@ mod tests {
     #[test]
     fn changed_identity_is_a_miss_and_corrupt_entry_is_not_served() {
         let mut cache = PreviewCache::new(tempfile::tempfile().unwrap(), 1);
-        assert!(cache.enough_free_space(), "cache test needs 260 MiB free");
         let original = key("a");
-        cache.put(original.clone(), b"aaa");
+        cache.put_if_space(original.clone(), b"aaa", true);
         let mut changed = original.clone();
         changed.ctime.1 += 1;
         assert!(cache.get(&changed).is_none());
         cache.file.set_len(0).unwrap();
         assert!(cache.get(&original).is_none());
         assert!(cache.slots[0].is_none());
-        cache.put(original, &vec![0; MAX_ENTRY + 1]);
+        cache.put_if_space(original, &vec![0; MAX_ENTRY + 1], true);
         assert!(cache.slots[0].is_none());
     }
+
+    #[test]
+    fn low_space_skips_writes_without_evicting_existing_entries() {
+        let mut cache = PreviewCache::new(tempfile::tempfile().unwrap(), 1);
+        assert_eq!(cache.file.metadata().unwrap().len(), 0);
+        cache.put_if_space(key("a"), b"aaa", false);
+        assert!(cache.get(&key("a")).is_none());
+        assert_eq!(cache.file.metadata().unwrap().len(), 0);
+        cache.put_if_space(key("a"), b"aaa", true);
+        cache.put_if_space(key("b"), b"bbb", false);
+        assert!(cache.get(&key("b")).is_none());
+        assert_eq!(cache.get(&key("a")).as_deref(), Some(&b"aaa"[..]));
+        assert_eq!(cache.file.metadata().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn source_replacement_and_removal_cannot_reuse_old_cache_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("source.png");
+        // Valid tiny PNG fixture, already bounded by the raster format guard.
+        let png: &[u8] = &[
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0,
+            0, 1, 8, 4, 0, 0, 0, 181, 28, 12, 2, 0, 0, 0, 11, 73, 68, 65, 84, 120, 218, 99,
+            252, 255, 31, 0, 3, 3, 2, 0, 239, 191, 107, 151, 0, 0, 0, 0, 73, 69, 78, 68, 174,
+            66, 96, 130,
+        ];
+        fs::write(&path, png).unwrap();
+        let path = path.canonicalize().unwrap();
+        let original = File::open(&path).unwrap();
+        let original_key = CacheKey::new(&path, &original.metadata().unwrap());
+        let mut cache = PreviewCache::new(tempfile::tempfile().unwrap(), 1);
+        cache.put_if_space(original_key.clone(), png, true);
+        assert_eq!(
+            crate::image_preview::read_raster(&path, Some(&mut cache)).unwrap(),
+            png
+        );
+        let replacement = dir.path().join("replacement.png");
+        fs::write(&replacement, b"not a raster").unwrap();
+        fs::rename(&replacement, &path).unwrap();
+        assert_ne!(
+            CacheKey::new(&path, &fs::metadata(&path).unwrap()),
+            original_key
+        );
+        assert!(crate::image_preview::read_raster(&path, Some(&mut cache)).is_err());
+        fs::remove_file(&path).unwrap();
+        assert!(crate::image_preview::read_raster(&path, Some(&mut cache)).is_err());
+    }
+
 }
