@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, copyFileSync, existsSync, readdirSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir, arch } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 
@@ -401,3 +402,92 @@ test('Veraltetes Node ohne Zustimmung löst keinen Download aus', () => {
     assert.doesNotMatch(f.callsText(), /CURL_CALLED|SUDO_CALLED|run tauri/);
   } finally { f.cleanup(); }
 });
+
+function nodeArchiveFixture(f, { badHash = false, wrongVersion = false, offline = false } = {}) {
+  const linuxArch = { x64: 'x64', arm64: 'arm64' }[arch()];
+  assert.ok(linuxArch, 'fixture requires supported CI architecture');
+  const release = 'node-v24.1.2-linux-' + linuxArch;
+  const root = join(f.directory, 'download-fixture');
+  const bin = join(root, release, 'bin');
+  mkdirSync(bin, { recursive: true, mode: 0o755 });
+  mockFile(join(bin, 'node'), [
+    '#!/usr/bin/env bash',
+    'case "$1" in',
+    '  -p) echo ' + (wrongVersion ? '24.0.0' : '24.1.2') + ' ;;',
+    '  --version) echo v24.1.2 ;;',
+    '  -e) if [[ "$2" == *tauri_major* ]]; then echo 2; else',
+    '        if [[ "$2" == *console.log* ]]; then echo 2; fi; fi ;;',
+    '  *) exit 1 ;;',
+    'esac',
+    '',
+  ].join('\n'));
+  copyFileSync(join(f.directory, 'bin', 'npm'), join(bin, 'npm'));
+  chmodSync(join(bin, 'npm'), 0o755);
+  const archive = join(root, release + '.tar.xz');
+  const tar = spawnSync('tar', ['-cJf', archive, '-C', root, release], { encoding: 'utf8' });
+  assert.equal(tar.status, 0, tar.stderr);
+  const digest = badHash ? '0'.repeat(64) : createHash('sha256').update(readFileSync(archive)).digest('hex');
+  writeFileSync(join(root, 'SHASUMS256.txt'), digest + '  ' + release + '.tar.xz\n');
+  f.env.MOCK_NODE_DOWNLOAD = root;
+  f.env.MOCK_NODE_OFFLINE = offline ? '1' : '0';
+  f.env.NVM_DIR = join(f.directory, 'not-installed-nvm');
+  mockFile(join(f.directory, 'bin', 'curl'), [
+    '#!/usr/bin/env bash',
+    'echo CURL_CALLED >> "$MOCK_CALLS"',
+    '[[ "$MOCK_NODE_OFFLINE" != 1 ]] || exit 28',
+    'out=; url=',
+    'while (( $# )); do',
+    '  case "$1" in',
+    '    --output) out="$2"; shift ;;',
+    '    https://nodejs.org/dist/*) url="$1" ;;',
+    '  esac',
+    '  shift',
+    'done',
+    '[[ -n "$out" && -n "$url" ]] || exit 91',
+    'case "$url" in',
+    '  https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt|https://nodejs.org/dist/v24.1.2/node-v24.1.2-linux-*.tar.xz) ;;',
+    '  *) exit 92 ;;',
+    'esac',
+    'cp -- "$MOCK_NODE_DOWNLOAD/$(basename "$url")" "$out"',
+    '',
+  ].join('\n'));
+  const key = spawnSync('cksum', { input: f.directory, encoding: 'utf8' }).stdout.trim().split(/\s+/)[0];
+  return join(f.directory, 'provoware-dateifinder', key, 'tools');
+}
+
+test('Node-Bootstrap installiert lokal und verwendet die Laufzeit beim nächsten Start ohne Download', () => {
+  const f = fixture({ nodeTooOld: true });
+  try {
+    const tools = nodeArchiveFixture(f);
+    const original = readFileSync(join(f.directory, 'bin', 'node'), 'utf8');
+    const first = f.run(['--yes']);
+    assert.equal(first.status, 0, first.stdout + first.stderr);
+    assert.ok(existsSync(join(tools, 'node24', 'bin', 'node')));
+    assert.equal(readFileSync(join(f.directory, 'bin', 'node'), 'utf8'), original);
+    assert.equal(f.callsText().match(/CURL_CALLED/g)?.length, 2);
+    assert.deepEqual(readdirSync(tools), ['node24']);
+    const second = f.run(['--check']);
+    assert.equal(second.status, 0, second.stdout + second.stderr);
+    assert.equal(f.callsText().match(/CURL_CALLED/g)?.length, 2);
+    assert.doesNotMatch(f.callsText(), /SUDO_CALLED/);
+  } finally { f.cleanup(); }
+});
+
+for (const [label, opts, message] of [
+  ['falsche Prüfsumme', { badHash: true }, /Node-Prüfsumme stimmt nicht/],
+  ['falsche Version im Archiv', { wrongVersion: true }, /nicht ausführbar/],
+  ['Download nicht verfügbar', { offline: true }, /Offizielle Node-Prüfsummen laden ist fehlgeschlagen/],
+]) {
+  test('Node-Bootstrap stoppt sicher: ' + label, () => {
+    const f = fixture({ nodeTooOld: true });
+    try {
+      const tools = nodeArchiveFixture(f, opts);
+      const result = f.run(['--yes']);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stdout, message);
+      assert.ok(!existsSync(join(tools, 'node24')));
+      assert.deepEqual(readdirSync(tools), []);
+      assert.doesNotMatch(f.callsText(), /SUDO_CALLED|run tauri/);
+    } finally { f.cleanup(); }
+  });
+}

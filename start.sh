@@ -269,6 +269,11 @@ if [[ -r /etc/os-release ]]; then
   . /etc/os-release
 fi
 say "  ✓ ${PRETTY_NAME:-Linux}"
+say "  Architektur: $(uname -m) · CPU-Kerne: $(getconf _NPROCESSORS_ONLN 2>/dev/null || printf unbekannt)"
+if [[ -r /proc/meminfo ]]; then
+  awk '/^(MemAvailable|SwapFree):/ { printf "  %s %.0f MiB\n", $1, $2/1024 }' /proc/meminfo | tee -a "$LOG_FILE"
+fi
+df -hP -- "$PROJECT_DIR" | tee -a "$LOG_FILE"
 
 is_debian_family=0
 case " ${ID:-} ${ID_LIKE:-} " in
@@ -296,7 +301,7 @@ if [[ -x "$node_home/bin/node" && -x "$node_home/bin/npm" ]]; then
 fi
 
 install_local_node() {
-  local arch archive digest release entry
+  local arch archive digest release entry version installed_version
   case "$(uname -m)" in
     x86_64) arch=x64 ;;
     aarch64) arch=arm64 ;;
@@ -326,6 +331,9 @@ install_local_node() {
   entry="$(awk -v arch="$arch" '$2 ~ ("^node-v24[.][0-9]+[.][0-9]+-linux-" arch "[.]tar[.]xz$") { print $1 " " $2 }' "$TMP_NODE_DIR/SHASUMS256.txt")"
   read -r digest archive <<< "$entry"
   [[ "$digest" =~ ^[a-fA-F0-9]{64}$ && "$archive" =~ ^node-v24\.[0-9]+\.[0-9]+-linux-(x64|arm64)\.tar\.xz$ && "$entry" == "$digest $archive" ]] || fail "Node-Prüfsummenliste ist nicht eindeutig."
+  version="${archive%%-linux-*}"
+  version="${version#node-}"
+  release="https://nodejs.org/dist/$version"
   say "  Quelle: https://nodejs.org · $archive"
   run_step "Node.js 24 LTS laden" curl --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --location --silent --show-error --connect-timeout 15 --max-time 600 --output "$TMP_NODE_DIR/$archive" "$release/$archive"
   if ! (cd "$TMP_NODE_DIR" && printf '%s  %s\n' "$digest" "$archive" | sha256sum --check --strict) >>"$LOG_FILE" 2>&1; then
@@ -334,7 +342,7 @@ install_local_node() {
   mkdir -- "$TMP_NODE_DIR/runtime"
   run_step "Node.js lokal entpacken" tar -xJf "$TMP_NODE_DIR/$archive" --strip-components=1 --no-same-owner --no-same-permissions -C "$TMP_NODE_DIR/runtime"
   [[ -x "$TMP_NODE_DIR/runtime/bin/node" && -x "$TMP_NODE_DIR/runtime/bin/npm" ]] || fail "Node-Archiv enthält keine vollständige Laufzeit."
-  if ! "$TMP_NODE_DIR/runtime/bin/node" -p 'process.versions.node' >>"$LOG_FILE" 2>&1 || ! PATH="$TMP_NODE_DIR/runtime/bin:$PATH" "$TMP_NODE_DIR/runtime/bin/npm" --version >>"$LOG_FILE" 2>&1; then
+  if ! installed_version="$("$TMP_NODE_DIR/runtime/bin/node" -p 'process.versions.node' 2>>"$LOG_FILE")" || [[ "v$installed_version" != "$version" ]] || ! PATH="$TMP_NODE_DIR/runtime/bin:$PATH" "$TMP_NODE_DIR/runtime/bin/npm" --version >>"$LOG_FILE" 2>&1; then
     fail "Die lokale Node-Laufzeit ist auf diesem System nicht ausführbar."
   fi
   mv -T --no-clobber -- "$TMP_NODE_DIR/runtime" "$node_home"

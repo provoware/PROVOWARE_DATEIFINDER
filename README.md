@@ -324,3 +324,5 @@ Die verbleibenden Entwicklungsentwürfe #93, #94 und #95 werden in #93 gemeinsam
 
 ### Nächste Iteration: Nutzerauftrag 08.12.2026
 Die Anforderungen NI-20261208-01 bis -08 sind in `Nutzer-Input-Agents.md` und `todo.txt` mit Abnahmekriterien erfasst. Bestehende Trefferstatistik und Vorlagen werden erweitert; echte Bild-/PDF-Vorschau, responsive Fenster, separates Trefferfenster, Live-Ressourcen, Sortierung und sichere Papierkorbaktionen sind geplant. Erster Draft-Patch ergänzt zustimmungsbasierte lokale Node-24-Installation ohne Ersatz des System-Node; SHA256-Prüfung gegen offizielles HTTPS-Manifest, x64/arm64. Tests/Integration noch offen. Keine Releasefreigabe.
+
+Node-Bootstrap: zusätzlich isolierter Archiv-Erfolgspfad mit Wiederverwendung, falsche SHA256, falsche Laufzeitversion und Offline-Fehler als Tests implementiert; Download nutzt nach Manifestprüfung eine feste Release-URL, Laufzeitversion wird vor Veröffentlichung geprüft. Startprotokoll zeigt Architektur, CPU-Kerne, verfügbaren RAM/SWAP und Projektdatenträger. Tests noch nicht als PASS bestätigt.
