@@ -53,6 +53,7 @@ struct FileActionRequest {
     session_id: String,
     root_path_key: String,
     path_keys: Vec<String>,
+    expected_identities: Vec<Option<String>>,
     action: String,
     new_folder_name: Option<String>,
     archive_name: Option<String>,
@@ -108,6 +109,7 @@ pub struct FileEntry {
     pub display_name: String,
     pub path: String,
     pub path_key: String,
+    pub file_identity: Option<String>,
     pub extension: String,
     pub size_bytes: u64,
     pub modified_at: Option<u128>,
@@ -366,6 +368,7 @@ fn file_entry(path: &Path, metadata: &fs::Metadata) -> FileEntry {
         display_name,
         path: path.to_string_lossy().into_owned(),
         path_key: encode_path(path),
+        file_identity: file_actions::source_identity(metadata),
         extension: extension.clone(),
         size_bytes: metadata.len(),
         modified_at,
@@ -948,7 +951,8 @@ async fn execute_file_action(
         .iter()
         .map(|key| validated_allowed_file(&allowed_roots, &request.root_path_key, key))
         .collect::<Result<_, _>>()?;
-    file_actions::preflight_sources(&root, &sources)?;
+    let verified = file_actions::preflight_sources(&root, &sources)?;
+    file_actions::verify_expected_identities(&verified, &request.expected_identities)?;
 
     let selected = app
         .dialog()
@@ -985,8 +989,11 @@ async fn execute_file_action(
     let app_for_progress = app.clone();
     let new_folder_name = request.new_folder_name.clone();
     let archive_name = request.archive_name.clone();
+    let expected_identities = request.expected_identities.clone();
     let operation = tauri::async_runtime::spawn_blocking(move || {
         let started = Instant::now();
+        let verified = file_actions::preflight_sources(&root, &sources)?;
+        file_actions::verify_expected_identities(&verified, &expected_identities)?;
         let actual_destination = if let Some(folder_name) = new_folder_name {
             let path = destination.join(folder_name);
             fs::create_dir(&path).map_err(|error| {
@@ -1001,6 +1008,7 @@ async fn execute_file_action(
             &sources,
             &actual_destination,
             ActionOptions {
+                expected_identities: Some(&expected_identities),
                 kind,
                 archive_name: archive_name.as_deref(),
                 session_id: &session,

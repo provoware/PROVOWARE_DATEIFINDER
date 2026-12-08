@@ -226,10 +226,9 @@ mod tests {
         let path = dir.path().join("source.png");
         // Valid tiny PNG fixture, already bounded by the raster format guard.
         let png: &[u8] = &[
-            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0,
-            0, 1, 8, 4, 0, 0, 0, 181, 28, 12, 2, 0, 0, 0, 11, 73, 68, 65, 84, 120, 218, 99,
-            252, 255, 31, 0, 3, 3, 2, 0, 239, 191, 107, 151, 0, 0, 0, 0, 73, 69, 78, 68, 174,
-            66, 96, 130,
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
+            8, 4, 0, 0, 0, 181, 28, 12, 2, 0, 0, 0, 11, 73, 68, 65, 84, 120, 218, 99, 252, 255, 31,
+            0, 3, 3, 2, 0, 239, 191, 107, 151, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
         ];
         fs::write(&path, png).unwrap();
         let path = path.canonicalize().unwrap();
@@ -252,5 +251,4 @@ mod tests {
         fs::remove_file(&path).unwrap();
         assert!(crate::image_preview::read_raster(&path, Some(&mut cache)).is_err());
     }
-
 }

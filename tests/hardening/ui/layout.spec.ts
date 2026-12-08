@@ -116,6 +116,7 @@ async function installSearchAdapter(
             ? "/test/Dokumente/rechnung-2025.pdf"
             : `/test/Dokumente/rechnung-2025-${index}.pdf`,
           pathKey: `invoice-key-${index}`,
+          fileIdentity: `identity-${index}`,
           extension: extensions[index] ?? "pdf",
           sizeBytes: sizes[index] ?? 2048 + index,
           modifiedAt: modifiedTimes[index] === undefined ? 1_735_689_600_000 + index : modifiedTimes[index],
@@ -812,7 +813,7 @@ for (const action of ["copy", "move"] as const) {
     const request = await page.evaluate(() => (window as typeof window & {
       __lastFileActionRequest?: Record<string, unknown>;
     }).__lastFileActionRequest);
-    expect(request).toMatchObject({ action, rootPathKey: "test-root", pathKeys: ["invoice-key-1"] });
+    expect(request).toMatchObject({ action, rootPathKey: "test-root", pathKeys: ["invoice-key-1"], expectedIdentities: ["identity-1"] });
     await expect(page.locator("#file-action-start")).toBeDisabled();
     await page.locator("#file-action-cancel").click();
     await expect(page.locator("#selection-summary")).toHaveText("1 Datei ausgewählt.");

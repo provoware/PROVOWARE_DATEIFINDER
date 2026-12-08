@@ -31,6 +31,7 @@ interface FileEntry {
   displayName: string;
   path: string;
   pathKey: string;
+  fileIdentity?: string | null;
   extension: string;
   sizeBytes: number;
   modifiedAt: number | null;
@@ -83,6 +84,7 @@ interface FileActionRequest {
   sessionId: string;
   rootPathKey: string;
   pathKeys: string[];
+  expectedIdentities: (string | null)[];
   action: FileActionKind;
   newFolderName: string | null;
   archiveName: string | null;
@@ -1128,7 +1130,7 @@ async function startFileAction(): Promise<void> {
   const live = new Map(state.results.map((file) => [file.id, file]));
   if (root !== state.sourcePathKey || !files.length || files.length > 100 || files.some((file) => {
     const current = live.get(file.id);
-    return !current || current.pathKey !== file.pathKey || current.modifiedAt !== file.modifiedAt || current.sizeBytes !== file.sizeBytes;
+    return !current || current.pathKey !== file.pathKey || current.fileIdentity !== file.fileIdentity || current.modifiedAt !== file.modifiedAt || current.sizeBytes !== file.sizeBytes;
   })) {
     ui.fileActionFeedback.textContent = "Die bestätigte Dateiauswahl hat sich verändert. Bitte Dialog schließen und erneut auswählen.";
     ui.fileActionStart.disabled = true;
@@ -1143,7 +1145,9 @@ async function startFileAction(): Promise<void> {
   }
   const request: FileActionRequest = {
     sessionId: crypto.randomUUID(), rootPathKey: root,
-    pathKeys: files.map((file) => file.pathKey), action: selectedAction, newFolderName, archiveName,
+    pathKeys: files.map((file) => file.pathKey),
+    expectedIdentities: files.map((file) => file.fileIdentity ?? null),
+    action: selectedAction, newFolderName, archiveName,
   };
   state.fileActionBusy = true;
   activeFileActionSession = request.sessionId;
