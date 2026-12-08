@@ -252,7 +252,8 @@ pub(crate) fn recover_copy(
         remaining -= count as u64;
     }
     let current = source.metadata().map_err(|error| error.to_string())?;
-    if crate::file_actions::source_identity(&current).as_deref() != Some(candidate.identity.as_str())
+    if crate::file_actions::source_identity(&current).as_deref()
+        != Some(candidate.identity.as_str())
         || !unchanged()
     {
         return Err("Datei oder Originalordner wurde während der Aktion verändert.".into());
@@ -268,7 +269,10 @@ pub(crate) fn recover_copy(
     check_cancel()?;
     // Atomic no-clobber publication, including a target created during the copy.
     temporary.persist_noclobber(&destination).map_err(|error| {
-        format!("Originalpfad nicht sicher belegbar: {}. Papierkorbeintrag bleibt erhalten.", error.error)
+        format!(
+            "Originalpfad nicht sicher belegbar: {}. Papierkorbeintrag bleibt erhalten.",
+            error.error
+        )
     })?;
     directory.sync_all().map_err(|error| {
         format!("Kopie angelegt, Verzeichnissicherung nicht bestätigt: {error}. Bitte Originalpfad prüfen.")
@@ -286,7 +290,9 @@ mod tests {
     #[test]
     fn original_path_preserves_bytes_and_rejects_ambiguous_metadata() {
         assert_eq!(
-            original_path(b"[Trash Info]\nPath=/tmp/a%20%FF%2B\nDeletionDate=2026-01-01T00:00:00\n"),
+            original_path(
+                b"[Trash Info]\nPath=/tmp/a%20%FF%2B\nDeletionDate=2026-01-01T00:00:00\n"
+            ),
             Some(b"/tmp/a \xff+".to_vec())
         );
         assert!(original_path(b"[Trash Info]\nPath=/a\nPath=/b\n").is_none());
@@ -305,8 +311,8 @@ mod tests {
         fs::create_dir(trash.join("info")).unwrap();
         let original = root.join("a");
         fs::write(&original, b"source").unwrap();
-        let identity = crate::file_actions::source_identity(&fs::metadata(&original).unwrap())
-            .unwrap();
+        let identity =
+            crate::file_actions::source_identity(&fs::metadata(&original).unwrap()).unwrap();
         let held = hold_source(&original, &identity).unwrap();
         let target = trash.join("files/a.2");
         fs::rename(&original, &target).unwrap();

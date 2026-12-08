@@ -218,7 +218,9 @@ fn matches_builtin(preset: BuiltinPreset, root: &Path, path: &Path, extension: &
                     .parent()
                     .and_then(|parent| parent.strip_prefix(root).ok())
                     .is_some_and(|relative| {
-                        relative.components().any(|part| photo_folder(part.as_os_str()))
+                        relative
+                            .components()
+                            .any(|part| photo_folder(part.as_os_str()))
                     });
             camera_name || in_photo_folder
         }
@@ -822,7 +824,9 @@ fn start_search(
     let builtin_preset = request.builtin_preset;
     let tokens = if builtin_preset.is_some() {
         if !request.query.is_empty() || request.search_contents || !request.file_types.is_empty() {
-            return Err("Schnellvorlagen dürfen nicht mit anderen Suchfiltern vermischt werden.".into());
+            return Err(
+                "Schnellvorlagen dürfen nicht mit anderen Suchfiltern vermischt werden.".into(),
+            );
         }
         Vec::new()
     } else {
@@ -1346,7 +1350,14 @@ async fn recover_trashed_copy(
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (app, registry, search_registry, allowed_roots, root_path_key, session_id);
+        let _ = (
+            app,
+            registry,
+            search_registry,
+            allowed_roots,
+            root_path_key,
+            session_id,
+        );
         Err("Wiederherstellung derzeit nur unter Linux verfügbar.".into())
     }
 }
@@ -1635,11 +1646,27 @@ mod tests {
         assert!(matches(BuiltinPreset::CameraPhotos, "DCIM/capture.CR3", "CR3"));
         assert!(matches(BuiltinPreset::AllImages, "raw.NEF", "NEF"));
         assert!(matches(BuiltinPreset::CameraPhotos, "DSCN1234.jpg", "jpg"));
-        assert!(matches(BuiltinPreset::CameraPhotos, "Pictures/holiday.png", "png"));
-        assert!(matches(BuiltinPreset::CameraPhotos, "DCIM/100MEDIA/a.jpg", "jpg"));
+        assert!(matches(
+            BuiltinPreset::CameraPhotos,
+            "Pictures/holiday.png",
+            "png"
+        ));
+        assert!(matches(
+            BuiltinPreset::CameraPhotos,
+            "DCIM/100MEDIA/a.jpg",
+            "jpg"
+        ));
         assert!(!matches(BuiltinPreset::CameraPhotos, "IMG_001.txt", "txt"));
-        assert!(!matches(BuiltinPreset::CameraPhotos, "picturesque/a.png", "png"));
-        assert!(!matches(BuiltinPreset::CameraPhotos, "Pictures/icon.svg", "svg"));
+        assert!(!matches(
+            BuiltinPreset::CameraPhotos,
+            "picturesque/a.png",
+            "png"
+        ));
+        assert!(!matches(
+            BuiltinPreset::CameraPhotos,
+            "Pictures/icon.svg",
+            "svg"
+        ));
         assert!(matches(BuiltinPreset::AllImages, "icon.svg", "svg"));
         assert!(matches(BuiltinPreset::Audio, "sound.wav", "wav"));
         assert!(matches(BuiltinPreset::Documents, "letter.odt", "odt"));
