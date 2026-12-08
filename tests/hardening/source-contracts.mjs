@@ -268,7 +268,7 @@ test("all application commands require explicit main-window capabilities", async
     assert.deepEqual(capability.windows, ["main"]);
     assert.equal(capability.remote, undefined);
     assert.equal(capability.webviews, undefined);
-    const allowed = path.endsWith("/mobile.json") ? expected.filter((permission) => permission !== "allow-open-results-window") : expected;
+    const allowed = expected.filter((permission) => permission !== "allow-request-results-page" && (!path.endsWith("/mobile.json") || !["allow-open-results-window", "allow-respond-results-page"].includes(permission)));
     assert.deepEqual(capability.permissions.filter((permission) => typeof permission === "string" && permission.startsWith("allow-")).sort(), allowed);
   }
   const enabled = JSON.parse(tauriConfig).app.security.capabilities;
@@ -277,7 +277,7 @@ test("all application commands require explicit main-window capabilities", async
 });
 
 
-test("detached window shell has fixed identity and no frontend IPC permissions", async () => {
+test("detached window shell has fixed identity and read-only IPC permission", async () => {
   const page = await readFile("results.html", "utf8");
   const vite = await readFile("vite.config.ts", "utf8");
   assert.match(rust, /async fn open_results_window\(window: tauri::WebviewWindow\)/u);
@@ -287,7 +287,14 @@ test("detached window shell has fixed identity and no frontend IPC permissions",
   assert.match(vite, /results: "results\.html"/u);
   assert.match(page, /Noch nicht verbunden/u);
   assert.doesNotMatch(page, /<script\b/u);
-  assert.deepEqual(JSON.parse(tauriConfig).app.security.capabilities.sort(), ["desktop-main", "mobile-main"]);
+  assert.deepEqual(JSON.parse(tauriConfig).app.security.capabilities.sort(), ["desktop-main", "desktop-results", "mobile-main"]);
+  const secondary = JSON.parse(await readFile("src-tauri/capabilities/results.json", "utf8"));
+  assert.deepEqual(secondary.windows, ["results"]);
+  assert.deepEqual(secondary.permissions, ["allow-request-results-page"]);
+  assert.equal(secondary.remote, undefined);
+  assert.equal(secondary.webviews, undefined);
+  assert.match(rust, /window\.label\(\) != "results" \|\| offset > 20_000/u);
+  assert.match(rust, /recv_timeout\(Duration::from_secs\(3\)\)/u);
 });
 
 

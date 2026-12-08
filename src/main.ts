@@ -1478,6 +1478,25 @@ async function initialize(): Promise<void> {
     window.addEventListener("pagehide", stopResize, { once: true });
   }
 
+  if (!browserTestAdapter && ["linux", "windows", "macos"].includes(state.platform.platform.toLowerCase())) {
+    try {
+      const unlistenResults = await listen<{ requestId: number; offset: number }>("results-page-request", ({ payload }) => {
+        if (!Number.isSafeInteger(payload.requestId) || !Number.isSafeInteger(payload.offset)
+            || payload.offset < 0 || payload.offset > 20_000) return;
+        const description = resultWindowState.describe();
+        const offset = Math.min(payload.offset, Math.max(0, Math.floor((description.total - 1) / 64) * 64));
+        const page = resultWindowState.readPage({ ...description, offset });
+        if (page.status === "ok") {
+          void invoke("respond_results_page", { requestId: payload.requestId, page: { ...page, theme: state.theme } })
+            .catch(() => undefined); // A closed/expired secondary window is normal.
+        }
+      }, { target: { kind: "WebviewWindow", label: "main" } });
+      window.addEventListener("pagehide", unlistenResults, { once: true });
+    } catch {
+      setStatus("Trefferfenster nicht verfügbar", "Der lokale Datenkanal konnte nicht verbunden werden.", "warning");
+    }
+  }
+
   const storedTheme = await loadTheme().catch(() => null);
   if (storedTheme) state.theme = storedTheme;
   const storedMatchMode = await loadMatchMode().catch(() => null);

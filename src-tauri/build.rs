@@ -21,6 +21,8 @@ fn main() {
             "recover_trashed_copy",
             "cancel_file_action",
             "open_results_window",
+            "request_results_page",
+            "respond_results_page",
         ]),
     ))
     .expect("DateiFinder command permissions could not be generated");
