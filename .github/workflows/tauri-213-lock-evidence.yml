@@ -1,0 +1,33 @@
+name: tauri-213-lock-evidence
+on:
+  push:
+    branches: [chore/tauri-213-lock-evidence-109]
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
+        with:
+          toolchain: 1.98.1
+      - name: Resolve Cargo lock with minimal update
+        run: |
+          set -euo pipefail
+          cargo update --manifest-path src-tauri/Cargo.toml -p tauri -p tauri-build
+          cargo metadata --locked --no-deps --format-version 1 --manifest-path src-tauri/Cargo.toml > /tmp/metadata.json
+          sha256sum src-tauri/Cargo.lock
+          git diff --stat -- src-tauri/Cargo.lock
+      - name: Attach lock evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cargo-lock-213
+          path: src-tauri/Cargo.lock
+          retention-days: 2
+          if-no-files-found: error
+      - name: Emit lock diff for review
+        run: git diff --no-color -- src-tauri/Cargo.lock
