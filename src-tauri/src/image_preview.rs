@@ -181,8 +181,8 @@ mod tests {
     #[test]
     fn jpeg_frame_header_is_bounded() {
         let mut jpeg = vec![
-            0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0, 100, 0, 100, 1, 1, 0x11, 0,
-            0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0, 1, 0xff, 0xd9,
+            0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0, 100, 0, 100, 1, 1, 0x11, 0, 0xff, 0xda, 0, 8, 1,
+            1, 0, 0, 63, 0, 1, 0xff, 0xd9,
         ];
         assert!(validate_raster(&jpeg, "jpeg").is_ok());
         jpeg[7] = 0xff;

@@ -1086,6 +1086,9 @@ button:disabled {
   padding: 10px 10px 8px;
 }
 
+.preview-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.preview-actions .file-action-button { flex: 1 1 auto; min-width: 0; }
+
 .preview-content > strong,
 .preview-content > span {
   display: block;

@@ -740,7 +740,9 @@ test("PNG and JPEG previews decode real raster bytes and clear on folder change"
   await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(3);
   expect(await image.getAttribute("src")).not.toBe(firstUrl);
   const oldUrlRevoked = await page.evaluate(async (url) => {
-    try { await fetch(url!); return false; } catch { return true; }
+    const probe = new Image();
+    probe.src = url!;
+    try { await probe.decode(); return false; } catch { return true; }
   }, firstUrl);
   expect(oldUrlRevoked).toBe(true);
   await page.locator("#choose-source-nav").click();
@@ -787,3 +789,33 @@ test("slow raster request cannot overwrite a newer selection", async ({ page }) 
   await expect(page.locator("#preview-name")).toHaveText("c-bild.png");
   await expect.poll(requests).toEqual(["invoice-key-0", "invoice-key-2"]);
 });
+
+for (const action of ["copy", "move"] as const) {
+  test("preview " + action + " affects only the displayed file, not the multiple selection", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await installSearchAdapter(page, {
+      itemCount: 2, names: ["a.pdf", "b.pdf"],
+    });
+    await page.goto("/");
+    await expect(page.locator("#preview-actions")).toBeHidden();
+    await page.locator("#choose-source-nav").click();
+    await page.locator("#query-input").fill("pdf");
+    await page.locator("#search-button").click();
+    await expect(page.locator("#status-title")).toHaveText("2 Dateien gefunden");
+    await page.locator(".result-row").nth(0).click();
+    await page.locator(".result-row").nth(1).click();
+    await expect(page.locator("#selection-summary")).toContainText("2 Dateien ausgewählt");
+    await page.locator("#preview-" + action).click();
+    await expect(page.locator("#file-action-summary")).toContainText("Nur Vorschau-Datei: b.pdf");
+    await page.locator("#file-action-start").click();
+    await expect(page.locator("#file-action-feedback")).toContainText("erfolgreich geprüft und gespeichert");
+    const request = await page.evaluate(() => (window as typeof window & {
+      __lastFileActionRequest?: Record<string, unknown>;
+    }).__lastFileActionRequest);
+    expect(request).toMatchObject({ action, rootPathKey: "test-root", pathKeys: ["invoice-key-1"] });
+    await expect(page.locator("#file-action-start")).toBeDisabled();
+    await page.locator("#file-action-cancel").click();
+    await expect(page.locator("#selection-summary")).toHaveText("1 Datei ausgewählt.");
+    await expect(page.locator(".result-row")).toHaveCount(action === "move" ? 1 : 2);
+  });
+}

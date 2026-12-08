@@ -418,6 +418,7 @@ let imageFailure: { caption: string; detail: string } | null = null;
 let imageWorking = false;
 let pendingImage: { root: string; path: string; mime: string; generation: number } | null = null;
 let selectedAction: FileActionKind = "copy";
+let actionTarget: { root: string; files: FileEntry[] } | null = null;
 let activeFileActionSession: string | null = null;
 
 function byId<T extends HTMLElement>(id: string): T {
@@ -522,6 +523,9 @@ const ui = {
   previewSize: byId<HTMLElement>("preview-size"),
   previewModified: byId<HTMLElement>("preview-modified"),
   previewKind: byId<HTMLElement>("preview-kind"),
+  previewActions: byId<HTMLElement>("preview-actions"),
+  previewCopy: byId<HTMLButtonElement>("preview-copy"),
+  previewMove: byId<HTMLButtonElement>("preview-move"),
 };
 
 function setStatus(
@@ -775,6 +779,10 @@ async function drainImagePreview(): Promise<void> {
 
 function renderPreview(): void {
   const file = currentPreview();
+  ui.previewActions.hidden = !file;
+  const canAct = Boolean(file && state.sourcePathKey && state.platform.canPickFolder && !state.searching && !state.fileActionBusy);
+  ui.previewCopy.disabled = !canAct;
+  ui.previewMove.disabled = !canAct;
   if (!file) {
     changePreviewRequest("");
     ui.previewVisual.hidden = false;
@@ -1051,16 +1059,20 @@ function render(): void {
   renderResults();
 }
 
-function showFileAction(kind: FileActionKind): void {
-  const selected = selectedFiles();
-  if (!selected.length || selected.length > 100 || state.searching || state.fileActionBusy || !state.sourcePathKey) return;
+function showFileAction(kind: FileActionKind, previewOnly = false): void {
+  const preview = previewOnly ? currentPreview() : null;
+  const selected = previewOnly ? (preview ? [preview] : []) : selectedFiles();
+  if (!selected.length || selected.length > 100 || state.searching || state.fileActionBusy || !state.sourcePathKey || !state.platform.canPickFolder || ui.fileActionDialog.open) return;
   selectedAction = kind;
+  actionTarget = { root: state.sourcePathKey, files: [...selected] };
   ui.fileActionTitle.textContent = kind === "copy" ? "Dateien kopieren" : kind === "move" ? "Dateien verschieben" : "ZIP-Archiv erstellen";
   ui.fileActionDescription.textContent = kind === "move"
     ? "Quellen werden erst nach erfolgreicher Kopie und Nachprüfung entfernt."
     : "Die Originaldateien bleiben erhalten.";
   const totalBytes = selected.reduce((sum, file) => sum + file.sizeBytes, 0);
-  ui.fileActionSummary.textContent = `${selected.length.toLocaleString("de-DE")} Dateien · ${formatBytes(totalBytes)} · max. 8 GB je Aktion`;
+  ui.fileActionSummary.textContent = previewOnly
+    ? `Nur Vorschau-Datei: ${selected[0].displayName} · ${formatBytes(totalBytes)} · max. 8 GB je Aktion`
+    : `${selected.length.toLocaleString("de-DE")} Dateien · ${formatBytes(totalBytes)} · max. 8 GB je Aktion`;
   ui.fileActionCreateFolder.checked = false;
   ui.fileActionFolderLabel.hidden = true;
   ui.fileActionFolderName.value = "";
@@ -1111,9 +1123,17 @@ async function requestFileActionCancel(): Promise<void> {
 }
 
 async function startFileAction(): Promise<void> {
-  if (state.fileActionBusy || state.searching || !state.sourcePathKey) return;
-  const files = selectedFiles();
-  if (!files.length || files.length > 100) return;
+  if (state.fileActionBusy || state.searching || !state.sourcePathKey || !actionTarget || !ui.fileActionDialog.open) return;
+  const { root, files } = actionTarget;
+  const live = new Map(state.results.map((file) => [file.id, file]));
+  if (root !== state.sourcePathKey || !files.length || files.length > 100 || files.some((file) => {
+    const current = live.get(file.id);
+    return !current || current.pathKey !== file.pathKey || current.modifiedAt !== file.modifiedAt || current.sizeBytes !== file.sizeBytes;
+  })) {
+    ui.fileActionFeedback.textContent = "Die bestätigte Dateiauswahl hat sich verändert. Bitte Dialog schließen und erneut auswählen.";
+    ui.fileActionStart.disabled = true;
+    return;
+  }
   const newFolderName = ui.fileActionCreateFolder.checked ? ui.fileActionFolderName.value : null;
   const archiveName = selectedAction === "zip" ? ui.fileActionArchiveName.value : null;
   if ((newFolderName !== null && !validActionName(newFolderName))
@@ -1122,7 +1142,7 @@ async function startFileAction(): Promise<void> {
     return;
   }
   const request: FileActionRequest = {
-    sessionId: crypto.randomUUID(), rootPathKey: state.sourcePathKey,
+    sessionId: crypto.randomUUID(), rootPathKey: root,
     pathKeys: files.map((file) => file.pathKey), action: selectedAction, newFolderName, archiveName,
   };
   state.fileActionBusy = true;
@@ -1155,6 +1175,7 @@ async function startFileAction(): Promise<void> {
         state.previewId = null;
       }
       for (const file of files) state.selectedIds.delete(file.id);
+      actionTarget = null;
     }
   } catch (error) {
     const message = safeMessage(error);
@@ -1175,7 +1196,7 @@ async function startFileAction(): Promise<void> {
   } finally {
     activeFileActionSession = null;
     state.fileActionBusy = false;
-    ui.fileActionStart.disabled = false;
+    ui.fileActionStart.disabled = !actionTarget;
     ui.fileActionCreateFolder.disabled = false;
     ui.fileActionFolderName.disabled = false;
     ui.fileActionArchiveName.disabled = false;
@@ -1469,6 +1490,8 @@ async function initialize(): Promise<void> {
     }
   });
 
+  ui.previewCopy.addEventListener("click", () => showFileAction("copy", true));
+  ui.previewMove.addEventListener("click", () => showFileAction("move", true));
   ui.actionCopy.addEventListener("click", () => showFileAction("copy"));
   ui.actionMove.addEventListener("click", () => showFileAction("move"));
   ui.actionZip.addEventListener("click", () => showFileAction("zip"));
@@ -1480,6 +1503,7 @@ async function initialize(): Promise<void> {
     if (state.fileActionBusy) void requestFileActionCancel();
     else ui.fileActionDialog.close();
   });
+  ui.fileActionDialog.addEventListener("close", () => { actionTarget = null; });
   ui.fileActionDialog.addEventListener("cancel", (event) => {
     if (!state.fileActionBusy) return;
     event.preventDefault();
