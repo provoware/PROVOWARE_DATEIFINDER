@@ -18,7 +18,7 @@ jobs:
       - name: Resolve Cargo lock with minimal update
         run: |
           set -euo pipefail
-          cargo update --manifest-path src-tauri/Cargo.toml -p tauri -p tauri-build
+          cargo update --manifest-path src-tauri/Cargo.toml -p tauri -p tauri-build -p tauri-plugin-dialog
           cargo metadata --locked --no-deps --format-version 1 --manifest-path src-tauri/Cargo.toml > /tmp/metadata.json
           sha256sum src-tauri/Cargo.lock
           git diff --stat -- src-tauri/Cargo.lock
