@@ -1,0 +1,123 @@
+import { invoke } from "@tauri-apps/api/core";
+import { formatResultRowDate } from "./date-format";
+import { RESULT_WINDOW_PAGE_SIZE, RESULT_WINDOW_MAX_RESULTS, type ResultWindowPage } from "./result-window-page";
+
+type Page = Extract<ResultWindowPage, { status: "ok" }> & { theme: "cyan" | "purple" | "green" | "orange" };
+type Request = (offset: number) => Promise<unknown>;
+declare global {
+  interface Window { __DATEIFINDER_RESULTS_TEST_REQUEST__?: Request }
+}
+const request: Request = (import.meta.env.MODE === "test" && window.__DATEIFINDER_RESULTS_TEST_REQUEST__)
+  || ((offset) => invoke("request_results_page", { offset }));
+function byId<T extends HTMLElement>(id: string): T {
+  const node = document.getElementById(id);
+  if (!node) throw new Error("Missing results element: " + id);
+  return node as T;
+}
+const ui = {
+  count: byId("detached-count"), range: byId("detached-range"), status: byId("detached-status"),
+  rows: byId("detached-rows"), prev: byId<HTMLButtonElement>("detached-prev"),
+  next: byId<HTMLButtonElement>("detached-next"), refresh: byId<HTMLButtonElement>("detached-refresh"),
+};
+function validPage(value: unknown): value is Page {
+  if (!value || typeof value !== "object") return false;
+  const p = value as Page;
+  const integer = (n: unknown, max: number) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0 && n <= max;
+  if (p.status !== "ok" || typeof p.session !== "string" || !p.session.length || p.session.length > 128
+    || !integer(p.revision, Number.MAX_SAFE_INTEGER) || !integer(p.offset, RESULT_WINDOW_MAX_RESULTS)
+    || !integer(p.total, RESULT_WINDOW_MAX_RESULTS) || p.offset > p.total || p.offset % RESULT_WINDOW_PAGE_SIZE !== 0
+    || !Array.isArray(p.rows) || p.rows.length !== Math.min(RESULT_WINDOW_PAGE_SIZE, p.total - p.offset)
+    || p.nextOffset !== (p.offset + p.rows.length < p.total ? p.offset + p.rows.length : null)
+    || typeof p.searching !== "boolean" || typeof p.limitReached !== "boolean"
+    || !["cyan", "purple", "green", "orange"].includes(p.theme)) return false;
+  return p.rows.every((row, i) => row && row.index === p.offset + i
+    && typeof row.name === "string" && row.name.length <= 256
+    && typeof row.path === "string" && row.path.length <= 1024
+    && ["image", "document", "audio", "text", "other"].includes(row.kind)
+    && [row.nameTruncated, row.pathTruncated, row.selected, row.previewed].every(v => typeof v === "boolean")
+    && (row.sizeBytes === null || integer(row.sizeBytes, Number.MAX_SAFE_INTEGER))
+    && (row.modifiedAt === null || (typeof row.modifiedAt === "number" && Number.isFinite(row.modifiedAt) && Math.abs(row.modifiedAt) <= 8.64e15)));
+}
+const kindLabel = { image: "Bild", document: "Dokument", audio: "Audio", text: "Text", other: "Sonstige" };
+const number = new Intl.NumberFormat("de-DE");
+function bytes(value: number | null): string {
+  if (value === null) return "–";
+  const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++; }
+  return value.toLocaleString("de-DE", { maximumFractionDigits: 1 }) + " " + units[unit];
+}
+function cell(text: string): HTMLTableCellElement {
+  const td = document.createElement("td");
+  td.textContent = text;
+  return td;
+}
+let current: Page | null = null;
+let busy = false;
+let stopped = false;
+let timer: number | undefined;
+function controls(): void {
+  ui.prev.disabled = busy || !current || current.offset === 0;
+  ui.next.disabled = busy || !current || current.nextOffset === null;
+  ui.refresh.disabled = busy;
+}
+function render(page: Page): void {
+  const previous = current;
+  current = page;
+  document.body.dataset.theme = page.theme;
+  ui.count.textContent = number.format(page.total) + " Treffer";
+  ui.range.textContent = page.rows.length ? number.format(page.offset + 1) + "–" + number.format(page.offset + page.rows.length) : "Keine Treffer";
+  ui.status.dataset.error = "false";
+  ui.status.textContent = page.searching ? "Suche läuft · Teilergebnisse" : page.limitReached ? "Treffergrenze erreicht · Liste unvollständig" : "Verbunden · Nur Ansicht";
+  if (previous?.session === page.session && previous.revision === page.revision && previous.offset === page.offset && previous.theme === page.theme) return;
+  const fragment = document.createDocumentFragment();
+  for (const row of page.rows) {
+    const tr = document.createElement("tr");
+    tr.dataset.selected = String(row.selected);
+    tr.dataset.previewed = String(row.previewed);
+    const file = cell(row.name + (row.nameTruncated ? "…" : ""));
+    const path = document.createElement("span");
+    path.className = "detached-path";
+    path.textContent = row.path + (row.pathTruncated ? "…" : "");
+    file.append(path);
+    tr.append(cell(row.selected ? "✓ Gewählt" : "–"), file, cell(kindLabel[row.kind]), cell(bytes(row.sizeBytes)), cell(formatResultRowDate(row.modifiedAt)));
+    fragment.append(tr);
+  }
+  ui.rows.replaceChildren(fragment);
+}
+function schedule(): void {
+  window.clearTimeout(timer);
+  if (!stopped && !document.hidden) timer = window.setTimeout(() => { void refresh(current?.offset ?? 0); }, current?.searching ? 1000 : 2500);
+}
+async function refresh(offset: number): Promise<void> {
+  if (busy || stopped || document.hidden) return;
+  window.clearTimeout(timer);
+  busy = true;
+  controls();
+  try {
+    let result = await request(offset);
+    if (!validPage(result)) throw new Error("Ungültige Trefferantwort");
+    if (current && result.session !== current.session && result.offset !== 0) {
+      result = await request(0);
+      if (!validPage(result)) throw new Error("Ungültige Trefferantwort");
+    }
+    if (!stopped) render(result);
+  } catch {
+    current = null;
+    ui.rows.replaceChildren();
+    ui.count.textContent = "–";
+    ui.range.textContent = "Keine Seite";
+    ui.status.dataset.error = "true";
+    ui.status.textContent = "Verbindung unterbrochen · Hauptfenster prüfen";
+  } finally {
+    busy = false;
+    controls();
+    schedule();
+  }
+}
+ui.prev.addEventListener("click", () => { void refresh(Math.max(0, (current?.offset ?? 0) - RESULT_WINDOW_PAGE_SIZE)); });
+ui.next.addEventListener("click", () => { if (current?.nextOffset != null) void refresh(current.nextOffset); });
+ui.refresh.addEventListener("click", () => { void refresh(current?.offset ?? 0); });
+document.addEventListener("visibilitychange", () => { if (document.hidden) window.clearTimeout(timer); else void refresh(current?.offset ?? 0); });
+window.addEventListener("pagehide", () => { stopped = true; window.clearTimeout(timer); }, { once: true });
+void refresh(0);
