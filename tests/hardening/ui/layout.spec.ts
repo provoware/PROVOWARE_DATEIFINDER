@@ -1003,3 +1003,35 @@ test("browser without a desktop resize adapter has no active window handles", as
   await page.goto("/");
   await expect(page.locator("#window-resize-handles")).toBeHidden();
 });
+
+
+test("preview splitter is keyboard and pointer adjustable, bounded, and resets", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installSearchAdapter(page);
+  await page.goto("/");
+  const splitter = page.getByRole("separator", { name: "Breite der Vorschau" });
+  const preview = page.locator("#preview-pane");
+  const width = () => preview.evaluate((element) => element.offsetWidth);
+  await expect(splitter).toBeVisible();
+  const original = await width();
+  await splitter.focus();
+  await splitter.press("ArrowLeft");
+  await expect.poll(width).toBe(original + 10);
+  await splitter.press("End");
+  await expect.poll(width).toBe(160);
+  await splitter.press("Home");
+  await expect.poll(width).toBe(Number(await splitter.getAttribute("aria-valuemax")));
+  await splitter.press("Enter");
+  await expect.poll(width).toBe(original);
+  const box = await splitter.boundingBox();
+  if (!box) throw new Error("Missing splitter geometry");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 - 30, box.y + box.height / 2, { steps: 3 });
+  await page.mouse.up();
+  await expect.poll(width).toBeGreaterThan(original);
+  await splitter.press("Enter");
+  await expect.poll(width).toBe(original);
+  await page.setViewportSize({ width: 700, height: 800 });
+  await expect(splitter).toBeHidden();
+});

@@ -14,6 +14,7 @@ import { toggleAllResults } from "./result-selection";
 import { compareResults, folderCounts, isFolderCountSort, type SortMode } from "./result-sort";
 import { startResourceMonitor, type ResourceSample } from "./resource-monitor";
 import { installWindowResize, type ResizeDirection } from "./window-resize";
+import { installPreviewSplitter } from "./preview-splitter";
 
 type Theme = "cyan" | "purple" | "green" | "orange";
 type MatchMode = "all" | "any";
@@ -1434,6 +1435,8 @@ function safeMessage(error: unknown): string {
 }
 
 async function initialize(): Promise<void> {
+  const stopSplitter = installPreviewSplitter(byId<HTMLElement>("preview-splitter"), byId<HTMLElement>("preview-pane"));
+  window.addEventListener("pagehide", stopSplitter, { once: true });
   try {
     state.platform = await getPlatformCapabilities();
   } catch (error) {
