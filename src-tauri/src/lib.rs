@@ -1198,6 +1198,89 @@ async fn trash_preview_file(
 }
 
 #[tauri::command]
+async fn recover_trashed_copy(
+    app: AppHandle,
+    registry: State<'_, FileActionRegistry>,
+    search_registry: State<'_, SearchRegistry>,
+    allowed_roots: State<'_, AllowedRoots>,
+    root_path_key: String,
+    session_id: String,
+) -> Result<bool, String> {
+    #[cfg(target_os = "linux")]
+    {
+        if !valid_session_id(&session_id) {
+            return Err("Ungültige Wiederherstellungskennung.".into());
+        }
+        let root = decode_path(&root_path_key)?
+            .canonicalize()
+            .map_err(|error| error.to_string())?;
+        if !allowed_roots
+            .0
+            .lock()
+            .map_err(|_| "Berechtigungsstatus blockiert.")?
+            .contains(&root)
+        {
+            return Err("Suchort ist nicht freigegeben.".into());
+        }
+        let flag = Arc::new(AtomicBool::new(false));
+        {
+            let mut active = registry
+                .0
+                .lock()
+                .map_err(|_| "Dateiaktionsstatus blockiert.")?;
+            if !active.is_empty()
+                || !search_registry
+                    .0
+                    .lock()
+                    .map_err(|_| "Suchstatus blockiert.")?
+                    .is_empty()
+            {
+                return Err("Bitte laufende Suche oder Dateiaktion zuerst beenden.".into());
+            }
+            active.insert(session_id.clone(), flag.clone());
+        }
+        let guard = TrashSession {
+            registry: registry.inner().clone(),
+            id: session_id,
+        };
+        let confirmed = app
+            .dialog()
+            .message("Die zuletzt bestätigte Datei am Originalort als geprüfte Kopie wiederherstellen? Der Papierkorbeintrag bleibt erhalten. Vorhandene Dateien werden nicht überschrieben.")
+            .title("Wiederherstellungskopie")
+            .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancelCustom(
+                "Wiederherstellen".into(),
+                "Abbrechen".into(),
+            ))
+            .blocking_show();
+        if !confirmed {
+            return Ok(false);
+        }
+        let data_dir = app
+            .path()
+            .app_data_dir()
+            .map_err(|error| error.to_string())?;
+        tauri::async_runtime::spawn_blocking(move || {
+            let guard = guard;
+            trash_journal::TrashJournal::recover(
+                &data_dir,
+                &guard.id,
+                &root,
+                &gio::glib::user_data_dir().join("Trash"),
+                &flag,
+            )
+        })
+        .await
+        .map_err(|error| format!("Wiederherstellung nicht abschließbar: {error}"))??;
+        Ok(true)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (app, registry, search_registry, allowed_roots, root_path_key, session_id);
+        Err("Wiederherstellung derzeit nur unter Linux verfügbar.".into())
+    }
+}
+
+#[tauri::command]
 fn cancel_file_action(
     registry: State<'_, FileActionRegistry>,
     session_id: String,
@@ -1429,6 +1512,7 @@ pub fn run() {
             import_search_presets,
             export_search_presets,
             execute_file_action,
+            recover_trashed_copy,
             cancel_file_action,
         ])
         .run(tauri::generate_context!())

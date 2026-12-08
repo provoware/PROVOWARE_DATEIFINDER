@@ -422,6 +422,7 @@ let pendingImage: { root: string; path: string; mime: string; generation: number
 let selectedAction: FileActionKind = "copy";
 let actionTarget: { root: string; files: FileEntry[] } | null = null;
 let activeFileActionSession: string | null = null;
+let recoveryTarget: { root: string; sessionId: string } | null = null;
 
 function byId<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -469,6 +470,7 @@ const ui = {
   fileActionFeedback: byId<HTMLElement>("file-action-feedback"),
   fileActionStart: byId<HTMLButtonElement>("file-action-start"),
   fileActionCancel: byId<HTMLButtonElement>("file-action-cancel"),
+  fileActionRecover: byId<HTMLButtonElement>("file-action-recover"),
   insightsToggle: byId<HTMLButtonElement>("insights-toggle"),
   insightsPanel: byId<HTMLElement>("insights-panel"),
   insightsMode: byId<HTMLSelectElement>("insights-mode"),
@@ -1071,6 +1073,8 @@ function showFileAction(kind: FileActionKind, previewOnly = false): void {
   const selected = previewOnly ? (preview ? [preview] : []) : selectedFiles();
   if (!selected.length || selected.length > 100 || state.searching || state.fileActionBusy || !state.sourcePathKey || !state.platform.canPickFolder || ui.fileActionDialog.open) return;
   if (kind === "trash" && (!previewOnly || !preview?.fileIdentity || state.platform.platform !== "linux")) return;
+  recoveryTarget = null;
+  ui.fileActionRecover.hidden = true;
   selectedAction = kind;
   actionTarget = { root: state.sourcePathKey, files: [...selected] };
   ui.fileActionTitle.textContent = kind === "trash" ? "In Papierkorb verschieben" : kind === "copy" ? "Dateien kopieren" : kind === "move" ? "Dateien verschieben" : "ZIP-Archiv erstellen";
@@ -1190,6 +1194,10 @@ async function startFileAction(): Promise<void> {
         state.previewId = null;
       }
       for (const file of files) state.selectedIds.delete(file.id);
+      if (selectedAction === "trash") {
+        recoveryTarget = { root, sessionId: request.sessionId };
+        ui.fileActionRecover.hidden = false;
+      }
       actionTarget = null;
     }
   } catch (error) {
@@ -1215,6 +1223,36 @@ async function startFileAction(): Promise<void> {
     ui.fileActionCreateFolder.disabled = false;
     ui.fileActionFolderName.disabled = false;
     ui.fileActionArchiveName.disabled = false;
+    ui.fileActionCancel.textContent = "Schließen";
+    render();
+  }
+}
+
+async function recoverLastTrash(): Promise<void> {
+  const target = recoveryTarget;
+  if (!target || state.fileActionBusy || state.searching || target.root !== state.sourcePathKey || !ui.fileActionDialog.open) return;
+  state.fileActionBusy = true;
+  activeFileActionSession = target.sessionId;
+  ui.fileActionRecover.disabled = true;
+  ui.fileActionCancel.textContent = "■ Abbrechen";
+  ui.fileActionFeedback.textContent = "Wiederherstellungskopie wird geprüft …";
+  render();
+  try {
+    const restored = await invoke<boolean>("recover_trashed_copy", { rootPathKey: target.root, sessionId: target.sessionId });
+    if (restored) {
+      recoveryTarget = null;
+      ui.fileActionRecover.hidden = true;
+      ui.fileActionFeedback.textContent = "✓ Wiederhergestellt. Papierkorbeintrag bleibt erhalten. Suche bitte erneut starten.";
+      setStatus("Datei wiederhergestellt", "Geprüfte Kopie am Originalort.");
+    } else {
+      ui.fileActionFeedback.textContent = "Wiederherstellung nicht bestätigt.";
+    }
+  } catch (error) {
+    ui.fileActionFeedback.textContent = "⚠ " + safeMessage(error);
+  } finally {
+    activeFileActionSession = null;
+    state.fileActionBusy = false;
+    ui.fileActionRecover.disabled = false;
     ui.fileActionCancel.textContent = "Schließen";
     render();
   }
@@ -1519,7 +1557,12 @@ async function initialize(): Promise<void> {
     if (state.fileActionBusy) void requestFileActionCancel();
     else ui.fileActionDialog.close();
   });
-  ui.fileActionDialog.addEventListener("close", () => { actionTarget = null; });
+  ui.fileActionRecover.addEventListener("click", () => void recoverLastTrash());
+  ui.fileActionDialog.addEventListener("close", () => {
+    actionTarget = null;
+    recoveryTarget = null;
+    ui.fileActionRecover.hidden = true;
+  });
   ui.fileActionDialog.addEventListener("cancel", (event) => {
     if (!state.fileActionBusy) return;
     event.preventDefault();

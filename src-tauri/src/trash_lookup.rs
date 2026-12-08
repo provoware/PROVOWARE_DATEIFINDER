@@ -1,12 +1,16 @@
 //! Read-only matching of a home-trash entry to a previously opened source.
 use std::{
     fs::{self, File, Metadata, OpenOptions},
-    io::Read,
-    os::unix::{
-        ffi::OsStrExt,
-        fs::{MetadataExt, OpenOptionsExt},
+    io::{Read, Seek, SeekFrom, Write},
+    os::{
+        fd::AsRawFd,
+        unix::{
+            ffi::OsStrExt,
+            fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+        },
     },
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
@@ -148,6 +152,133 @@ pub(crate) fn locate(trash: &Path, original: &Path, held: &File) -> Option<Candi
     found
 }
 
+// Deliberately retain the trash entry: the first restore implementation is
+// a verified recovery copy, not a destructive removal from the trash.
+pub(crate) fn recover_copy(
+    trash: &Path,
+    root: &Path,
+    original: &Path,
+    candidate: &Candidate,
+    cancelled: &AtomicBool,
+) -> Result<(), String> {
+    let parent = original.parent().ok_or("Originalordner fehlt.")?;
+    let name = original.file_name().ok_or("Originalname fehlt.")?;
+    if !original.starts_with(root)
+        || root.canonicalize().ok().as_deref() != Some(root)
+        || parent.canonicalize().ok().as_deref() != Some(parent)
+        || candidate.path.parent() != Some(trash.join("files").as_path())
+    {
+        return Err("Wiederherstellungsort ist nicht eindeutig freigegeben.".into());
+    }
+    let mut source = hold_source(&candidate.path, &candidate.identity)
+        .ok_or("Papierkorbeintrag wurde verändert oder entfernt.")?;
+    let found = locate(trash, original, &source).ok_or("Papierkorbeintrag nicht eindeutig.")?;
+    if found.path != candidate.path || found.identity != candidate.identity {
+        return Err("Papierkorbeintrag stimmt nicht mehr überein.".into());
+    }
+    let metadata = source.metadata().map_err(|error| error.to_string())?;
+    if metadata.len() > crate::file_actions::MAX_ACTION_BYTES {
+        return Err("Datei überschreitet die Wiederherstellungsgrenze von 8 GB.".into());
+    }
+    let directory = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(parent)
+        .map_err(|error| error.to_string())?;
+    let anchor = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
+    let destination = anchor.join(name);
+    let unchanged = || {
+        fs::read_link(&anchor).ok().as_deref() == Some(parent)
+            && root.canonicalize().ok().as_deref() == Some(root)
+            && parent.canonicalize().ok().as_deref() == Some(parent)
+    };
+    if !unchanged() {
+        return Err("Originalordner wurde verändert.".into());
+    }
+    match fs::symlink_metadata(&destination) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return Err("Originalpfad ist belegt; keine Datei wird überschrieben.".into()),
+    }
+    let mut temporary = tempfile::NamedTempFile::new_in(&anchor)
+        .map_err(|error| format!("Wiederherstellungskopie nicht anlegbar: {error}"))?;
+    let mut buffer = vec![0_u8; 65536];
+    let mut copied = 0_u64;
+    let check_cancel = || {
+        if cancelled.load(Ordering::Acquire) {
+            Err("Wiederherstellung abgebrochen; Papierkorbeintrag bleibt erhalten.".to_string())
+        } else {
+            Ok(())
+        }
+    };
+    loop {
+        check_cancel()?;
+        let count = source
+            .read(&mut buffer)
+            .map_err(|error| error.to_string())?;
+        if count == 0 {
+            break;
+        }
+        copied += count as u64;
+        if copied > metadata.len() {
+            return Err("Papierkorbeintrag wurde während des Lesens verändert.".into());
+        }
+        temporary
+            .write_all(&buffer[..count])
+            .map_err(|error| error.to_string())?;
+    }
+    if copied != metadata.len() {
+        return Err("Wiederherstellungskopie ist unvollständig.".into());
+    }
+    source
+        .seek(SeekFrom::Start(0))
+        .map_err(|error| error.to_string())?;
+    temporary
+        .seek(SeekFrom::Start(0))
+        .map_err(|error| error.to_string())?;
+    let mut verification = vec![0_u8; buffer.len()];
+    let mut remaining = copied;
+    while remaining > 0 {
+        check_cancel()?;
+        let count = remaining.min(buffer.len() as u64) as usize;
+        source
+            .read_exact(&mut buffer[..count])
+            .map_err(|error| error.to_string())?;
+        temporary
+            .read_exact(&mut verification[..count])
+            .map_err(|error| error.to_string())?;
+        if buffer[..count] != verification[..count] {
+            return Err("Inhaltsprüfung der Wiederherstellungskopie fehlgeschlagen.".into());
+        }
+        remaining -= count as u64;
+    }
+    let current = source.metadata().map_err(|error| error.to_string())?;
+    if crate::file_actions::source_identity(&current).as_deref() != Some(candidate.identity.as_str())
+        || !unchanged()
+    {
+        return Err("Datei oder Originalordner wurde während der Aktion verändert.".into());
+    }
+    temporary
+        .as_file()
+        .set_permissions(fs::Permissions::from_mode(metadata.mode() & 0o777))
+        .map_err(|error| error.to_string())?;
+    temporary
+        .as_file()
+        .sync_all()
+        .map_err(|error| error.to_string())?;
+    check_cancel()?;
+    // Atomic no-clobber publication, including a target created during the copy.
+    temporary.persist_noclobber(&destination).map_err(|error| {
+        format!("Originalpfad nicht sicher belegbar: {}. Papierkorbeintrag bleibt erhalten.", error.error)
+    })?;
+    directory.sync_all().map_err(|error| {
+        format!("Kopie angelegt, Verzeichnissicherung nicht bestätigt: {error}. Bitte Originalpfad prüfen.")
+    })?;
+    if !unchanged() {
+        return Err("Kopie angelegt, Originalordner hat sich verändert. Bitte prüfen.".into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,5 +327,39 @@ mod tests {
         );
         fs::hard_link(&target, trash.join("files/duplicate")).unwrap();
         assert!(locate(&trash, &original, &held).is_none());
+    }
+
+    #[test]
+    fn recovery_copy_keeps_trash_and_never_overwrites() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let trash = root.join("Trash");
+        fs::create_dir(&trash).unwrap();
+        fs::create_dir(trash.join("files")).unwrap();
+        fs::create_dir(trash.join("info")).unwrap();
+        let original = root.join("original");
+        let path = trash.join("files/renamed");
+        fs::write(&path, b"recover me").unwrap();
+        fs::write(
+            trash.join("info/renamed.trashinfo"),
+            format!("[Trash Info]\nPath={}\n", original.display()),
+        )
+        .unwrap();
+        let candidate = Candidate {
+            identity: crate::file_actions::source_identity(&fs::metadata(&path).unwrap()).unwrap(),
+            path,
+        };
+        let cancelled = AtomicBool::new(true);
+        assert!(recover_copy(&trash, &root, &original, &candidate, &cancelled).is_err());
+        assert!(!original.exists());
+        cancelled.store(false, Ordering::Release);
+        fs::write(&original, b"do not overwrite").unwrap();
+        assert!(recover_copy(&trash, &root, &original, &candidate, &cancelled).is_err());
+        assert_eq!(fs::read(&original).unwrap(), b"do not overwrite");
+        fs::remove_file(&original).unwrap();
+        recover_copy(&trash, &root, &original, &candidate, &cancelled).unwrap();
+        assert_eq!(fs::read(&original).unwrap(), b"recover me");
+        assert_eq!(fs::read(&candidate.path).unwrap(), b"recover me");
+        assert!(recover_copy(&trash, &root, &original, &candidate, &cancelled).is_err());
     }
 }

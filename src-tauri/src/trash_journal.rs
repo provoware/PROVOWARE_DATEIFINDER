@@ -1,17 +1,17 @@
 //! Durable, private recovery intent records. Never authorize a restore by filename.
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, Write},
+    io::{self, Read, Write},
     os::unix::{
-        ffi::OsStrExt,
+        ffi::{OsStrExt, OsStringExt},
         fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     },
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Record {
     version: u8,
@@ -20,7 +20,7 @@ struct Record {
     root_path_hex: String,
     source_identity: String,
     created_unix_seconds: u64,
-    status: &'static str,
+    status: String,
     candidate_path_hex: Option<String>,
     candidate_identity: Option<String>,
 }
@@ -58,7 +58,83 @@ fn private_directory(directory: &Path) -> io::Result<()> {
     Ok(())
 }
 
+fn decode_hex(value: &str) -> Option<PathBuf> {
+    if value.len() > 32768 || !value.len().is_multiple_of(2) || !value.is_ascii() {
+        return None;
+    }
+    let bytes = (0..value.len())
+        .step_by(2)
+        .map(|index| u8::from_str_radix(&value[index..index + 2], 16).ok())
+        .collect::<Option<Vec<_>>>()?;
+    if bytes.contains(&0) {
+        return None;
+    }
+    let path = PathBuf::from(std::ffi::OsString::from_vec(bytes));
+    path.is_absolute().then_some(path)
+}
+
 impl TrashJournal {
+    pub(crate) fn recover(
+        app_data: &Path,
+        session_id: &str,
+        root: &Path,
+        trash: &Path,
+        cancelled: &std::sync::atomic::AtomicBool,
+    ) -> Result<(), String> {
+        if !crate::file_actions::valid_session_id(session_id) {
+            return Err("Ungültige Wiederherstellungskennung.".into());
+        }
+        let directory = app_data.join("trash-recovery-v1");
+        private_directory(&directory).map_err(|error| error.to_string())?;
+        let record_path = directory.join(format!("{session_id}.json"));
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&record_path)
+            .map_err(|error| error.to_string())?;
+        let metadata = file.metadata().map_err(|error| error.to_string())?;
+        if !metadata.is_file() || metadata.mode() & 0o077 != 0 || metadata.len() > 65536 {
+            return Err("Wiederherstellungsjournal ist nicht vertrauenswürdig.".into());
+        }
+        let mut bytes = Vec::new();
+        file.take(65537)
+            .read_to_end(&mut bytes)
+            .map_err(|error| error.to_string())?;
+        if bytes.len() > 65536 {
+            return Err("Wiederherstellungsjournal ist zu groß.".into());
+        }
+        let record: Record = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+        if record.version != 1
+            || record.session_id != session_id
+            || record.status != "trashed_candidate"
+            || decode_hex(&record.root_path_hex).as_deref() != Some(root)
+        {
+            return Err("Keine eindeutig zugeordnete Datei im freigegebenen Suchort. Bitte Systempapierkorb verwenden.".into());
+        }
+        let original = decode_hex(&record.original_path_hex).ok_or("Originalpfad ungültig.")?;
+        let candidate = crate::trash_lookup::Candidate {
+            path: record
+                .candidate_path_hex
+                .as_deref()
+                .and_then(decode_hex)
+                .ok_or("Papierkorbpfad fehlt.")?,
+            identity: record
+                .candidate_identity
+                .clone()
+                .ok_or("Papierkorbidentität fehlt.")?,
+        };
+        crate::trash_lookup::recover_copy(trash, root, &original, &candidate, cancelled)?;
+        let mut journal = Self {
+            directory,
+            record_path,
+            record,
+        };
+        journal.record.status = "recovered_copy".into();
+        journal.persist_status().map_err(|error| {
+            format!("Datei wiederhergestellt, Journalstatus nicht gesichert: {error}. Bitte Originalpfad prüfen.")
+        })
+    }
+
     pub(crate) fn prepare(
         app_data: &Path,
         session_id: &str,
@@ -88,7 +164,7 @@ impl TrashJournal {
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_secs(),
-            status: "pending",
+            status: "pending".into(),
             candidate_path_hex: None,
             candidate_identity: None,
         };
@@ -131,7 +207,12 @@ impl TrashJournal {
             }
         } else {
             "needs_review"
-        };
+        }
+        .into();
+        self.persist_status()
+    }
+
+    fn persist_status(&self) -> Result<(), String> {
         // Keep the durable intent intact until the replacement is fully written.
         let result = (|| -> io::Result<()> {
             let mut temporary = tempfile::NamedTempFile::new_in(&self.directory)?;
@@ -150,7 +231,6 @@ impl TrashJournal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::ffi::OsStringExt;
 
     #[test]
     fn intent_is_private_durable_and_duplicate_id_is_rejected() {
