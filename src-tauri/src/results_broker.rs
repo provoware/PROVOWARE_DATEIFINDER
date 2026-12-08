@@ -1,0 +1,114 @@
+//! One bounded, correlated read-only request at a time.
+use serde_json::Value;
+use std::sync::{mpsc, Mutex};
+
+const MAX_PAGE_BYTES: usize = 512 * 1024;
+type Pending = (u32, mpsc::SyncSender<Value>);
+
+#[derive(Default)]
+pub struct ResultsBroker {
+    inner: Mutex<(u32, Option<Pending>)>,
+}
+
+impl ResultsBroker {
+    pub fn begin(&self) -> Result<(u32, mpsc::Receiver<Value>), String> {
+        let mut inner = self.inner.lock().map_err(|_| "Trefferkanal gesperrt")?;
+        if inner.1.is_some() {
+            return Err("Trefferkanal beschäftigt".into());
+        }
+        let id = inner.0.checked_add(1).ok_or("Trefferkanal erschöpft")?;
+        let (sender, receiver) = mpsc::sync_channel(1);
+        *inner = (id, Some((id, sender)));
+        Ok((id, receiver))
+    }
+
+    pub fn clear(&self, id: u32) {
+        if let Ok(mut inner) = self.inner.lock() {
+            if inner.1.as_ref().is_some_and(|pending| pending.0 == id) {
+                inner.1 = None;
+            }
+        }
+    }
+
+    pub fn reply(&self, id: u32, page: Value) -> Result<(), String> {
+        let mut inner = self.inner.lock().map_err(|_| "Trefferkanal gesperrt")?;
+        let pending = inner.1.as_ref().ok_or("Keine offene Trefferanfrage")?;
+        if pending.0 != id {
+            return Err("Veraltete Trefferanfrage".into());
+        }
+        if !valid_page(&page) {
+            return Err("Ungültige Trefferantwort".into());
+        }
+        // Keep the reservation until the requester has received the response.
+        pending
+            .1
+            .try_send(page)
+            .map_err(|_| "Trefferantwort nicht mehr erwartet".into())
+    }
+}
+
+fn valid_page(page: &Value) -> bool {
+    let Some(object) = page.as_object() else {
+        return false;
+    };
+    let allowed = [
+        "status", "session", "revision", "offset", "total", "nextOffset", "searching",
+        "limitReached", "rows", "theme",
+    ];
+    let row_keys = [
+        "index", "name", "path", "nameTruncated", "pathTruncated", "kind", "sizeBytes",
+        "modifiedAt", "selected", "previewed",
+    ];
+    let Some(rows) = object.get("rows").and_then(Value::as_array) else {
+        return false;
+    };
+    object.get("status").and_then(Value::as_str) == Some("ok")
+        && object.len() == allowed.len()
+        && object.keys().all(|key| allowed.contains(&key.as_str()))
+        && object.get("session").and_then(Value::as_str).is_some_and(|s| !s.is_empty() && s.len() <= 128)
+        && object.get("revision").and_then(Value::as_u64).is_some_and(|n| n <= 9_007_199_254_740_991)
+        && object.get("offset").and_then(Value::as_u64).is_some_and(|n| n <= 20_000)
+        && object.get("total").and_then(Value::as_u64).is_some_and(|n| n <= 20_000)
+        && object.get("nextOffset").is_some_and(|v| v.is_null() || v.as_u64().is_some_and(|n| n <= 20_000))
+        && object.get("searching").is_some_and(Value::is_boolean)
+        && object.get("limitReached").is_some_and(Value::is_boolean)
+        && object.get("theme").and_then(Value::as_str).is_some_and(|s| ["cyan", "purple", "green", "orange"].contains(&s))
+        && rows.len() <= 64
+        && rows.iter().all(|row| row.as_object().is_some_and(|r| {
+            r.len() == row_keys.len()
+                && r.keys().all(|key| row_keys.contains(&key.as_str()))
+                && r.values().all(|v| !v.is_array() && !v.is_object())
+        }))
+        && serde_json::to_vec(page).is_ok_and(|bytes| bytes.len() <= MAX_PAGE_BYTES)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn page() -> Value {
+        json!({"status":"ok","session":"test","revision":0,"offset":0,"total":0,
+            "nextOffset":null,"searching":false,"limitReached":false,"rows":[],"theme":"cyan"})
+    }
+
+    #[test]
+    fn broker_bounds_and_correlates_requests() {
+        let broker = ResultsBroker::default();
+        let (first, rx) = broker.begin().unwrap();
+        assert!(broker.begin().is_err());
+        assert!(broker.reply(first + 1, page()).is_err());
+        let mut invalid = page();
+        invalid["pathKey"] = json!("private");
+        assert!(broker.reply(first, invalid).is_err());
+        assert!(broker.reply(first, page()).is_ok());
+        assert_eq!(rx.try_recv().unwrap(), page());
+        broker.clear(first);
+        let (second, _) = broker.begin().unwrap();
+        assert_ne!(first, second);
+        broker.clear(first);
+        assert!(broker.begin().is_err());
+        broker.clear(second);
+        assert!(broker.begin().is_ok());
+    }
+}
