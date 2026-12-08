@@ -1638,7 +1638,7 @@ async fn export_search_presets(app: AppHandle, contents: String) -> Result<bool,
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 #[tauri::command]
-fn process_resources(app: AppHandle) -> Result<serde_json::Value, String> {
+async fn process_resources(app: AppHandle) -> Result<serde_json::Value, String> {
     #[cfg(target_os = "linux")]
     {
         if let Some(window) = app.get_webview_window("main") {
@@ -1646,8 +1646,12 @@ fn process_resources(app: AppHandle) -> Result<serde_json::Value, String> {
                 return Ok(serde_json::Value::Null);
             }
         }
-        let sample = app.state::<resources::ResourceSampler>().sample()?;
-        serde_json::to_value(sample).map_err(|error| error.to_string())
+        tauri::async_runtime::spawn_blocking(move || {
+            let sample = app.state::<resources::ResourceSampler>().sample()?;
+            serde_json::to_value(sample).map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
     }
     #[cfg(not(target_os = "linux"))]
     {
