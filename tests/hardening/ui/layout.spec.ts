@@ -29,7 +29,7 @@ test("TXT export distinguishes literal backslashes from encoded controls", () =>
 
 async function installSearchAdapter(
   page: import("@playwright/test").Page,
-  options: { listenerFailure?: boolean; itemCount?: number; limitReached?: boolean; reportedResultCount?: number; kinds?: string[]; sizes?: number[]; modifiedTimes?: (number | null)[]; names?: string[]; extensions?: string[]; previewContent?: string; imageModes?: ("valid" | "broken" | "denied")[]; delayFirstImage?: boolean; actionDelayMs?: number; linuxTrash?: "success" | "cancel" | "unsupported" } = {},
+  options: { listenerFailure?: boolean; itemCount?: number; limitReached?: boolean; reportedResultCount?: number; kinds?: string[]; sizes?: number[]; modifiedTimes?: (number | null)[]; createdTimes?: (number | null)[]; ownerUids?: (number | null)[]; folders?: string[]; names?: string[]; extensions?: string[]; previewContent?: string; imageModes?: ("valid" | "broken" | "denied")[]; delayFirstImage?: boolean; actionDelayMs?: number; linuxTrash?: "success" | "cancel" | "unsupported" } = {},
 ) {
   await page.addInitScript((testOptions) => {
     const {
@@ -38,6 +38,9 @@ async function installSearchAdapter(
       kinds = [],
       sizes = [],
       modifiedTimes = [],
+      createdTimes = [],
+      ownerUids = [],
+      folders = [],
       names = [],
       extensions = [],
       previewContent = "Beispieltext",
@@ -121,6 +124,10 @@ async function installSearchAdapter(
           extension: extensions[index] ?? "pdf",
           sizeBytes: sizes[index] ?? 2048 + index,
           modifiedAt: modifiedTimes[index] === undefined ? 1_735_689_600_000 + index : modifiedTimes[index],
+          createdAt: createdTimes[index] ?? null,
+          ownerUid: ownerUids[index] ?? null,
+          folderPath: folders[index] ?? "/test/Dokumente",
+          folderKey: folders[index] ?? "/test/Dokumente",
           kind: kinds[index] ?? "document",
         }));
         runtime.__searchListeners?.onBatch({
@@ -898,4 +905,34 @@ test("metadata quick presets send only an explicit profile and the approved root
       rootPathKey: "test-root", query: "", fileTypes: [], searchContents: false,
     });
   }
+});
+
+
+test("metadata sorting in both directions keeps unknown dates and owners last", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installSearchAdapter(page, {
+    itemCount: 4, names: ["a.pdf", "b.pdf", "c.pdf", "d.pdf"],
+    sizes: [30, 10, 40, 20], createdTimes: [2000, null, 1000, 0],
+    ownerUids: [1000, null, 42, 0], folders: ["/z", "/a", "/z", "/z"],
+    extensions: ["pdf", "txt", "wav", "jpg"],
+  });
+  await page.goto("/");
+  await page.locator("#choose-source-nav").click();
+  await page.locator("#query-input").fill("test");
+  await page.locator("#search-button").click();
+  await expect(page.locator("#status-title")).toHaveText("4 Dateien gefunden");
+  const order = async (mode: string, expected: string[]) => {
+    await page.locator("#sort-select").selectOption(mode);
+    await expect(page.locator(".file-name")).toHaveText(expected);
+  };
+  await order("created-asc", ["d.pdf", "c.pdf", "a.pdf", "b.pdf"]);
+  await order("created-desc", ["a.pdf", "c.pdf", "d.pdf", "b.pdf"]);
+  await order("owner-asc", ["d.pdf", "c.pdf", "a.pdf", "b.pdf"]);
+  await order("owner-desc", ["a.pdf", "c.pdf", "d.pdf", "b.pdf"]);
+  await order("size-asc", ["b.pdf", "d.pdf", "a.pdf", "c.pdf"]);
+  await order("size-desc", ["c.pdf", "a.pdf", "d.pdf", "b.pdf"]);
+  await order("folder-asc", ["b.pdf", "a.pdf", "c.pdf", "d.pdf"]);
+  await order("count-desc", ["a.pdf", "c.pdf", "d.pdf", "b.pdf"]);
+  await order("count-asc", ["b.pdf", "a.pdf", "c.pdf", "d.pdf"]);
+  await order("type-asc", ["d.pdf", "a.pdf", "b.pdf", "c.pdf"]);
 });

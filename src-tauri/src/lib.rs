@@ -121,6 +121,10 @@ pub struct FileEntry {
     pub extension: String,
     pub size_bytes: u64,
     pub modified_at: Option<u128>,
+    pub created_at: Option<u128>,
+    pub owner_uid: Option<u32>,
+    pub folder_path: String,
+    pub folder_key: String,
     pub kind: String,
 }
 
@@ -439,6 +443,17 @@ fn decode_path(value: &str) -> Result<PathBuf, String> {
     Ok(PathBuf::from(OsString::from_wide(&units)))
 }
 
+#[cfg(unix)]
+fn owner_uid(metadata: &fs::Metadata) -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    Some(metadata.uid())
+}
+
+#[cfg(not(unix))]
+fn owner_uid(_metadata: &fs::Metadata) -> Option<u32> {
+    None
+}
+
 fn file_entry(path: &Path, metadata: &fs::Metadata) -> FileEntry {
     let display_name = path
         .file_name()
@@ -454,6 +469,13 @@ fn file_entry(path: &Path, metadata: &fs::Metadata) -> FileEntry {
         .and_then(|value| value.duration_since(UNIX_EPOCH).ok())
         .map(|duration| duration.as_millis());
 
+    let created_at = metadata
+        .created()
+        .ok()
+        .and_then(|value| value.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_millis());
+    let folder = path.parent().unwrap_or(path);
+
     FileEntry {
         id: stable_id(path),
         display_name,
@@ -463,6 +485,10 @@ fn file_entry(path: &Path, metadata: &fs::Metadata) -> FileEntry {
         extension: extension.clone(),
         size_bytes: metadata.len(),
         modified_at,
+        created_at,
+        owner_uid: owner_uid(metadata),
+        folder_path: folder.to_string_lossy().into_owned(),
+        folder_key: encode_path(folder),
         kind: classify(&extension).to_string(),
     }
 }
@@ -1714,6 +1740,31 @@ mod tests {
         assert!(matches(BuiltinPreset::AllImages, "icon.svg", "svg"));
         assert!(matches(BuiltinPreset::Audio, "sound.wav", "wav"));
         assert!(matches(BuiltinPreset::Documents, "letter.odt", "odt"));
+    }
+
+    #[test]
+    fn result_metadata_uses_real_creation_owner_and_parent() {
+        let root = temp_test_dir("result-metadata");
+        let path = root.join("a.pdf");
+        fs::write(&path, b"example").unwrap();
+        let metadata = fs::metadata(&path).unwrap();
+        let entry = super::file_entry(&path, &metadata);
+        let expected = metadata
+            .created()
+            .ok()
+            .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis());
+        assert_eq!(entry.created_at, expected);
+        assert_eq!(entry.folder_key, encode_path(&root));
+        assert_eq!(entry.folder_path, root.to_string_lossy());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(entry.owner_uid, Some(metadata.uid()));
+        }
+        #[cfg(not(unix))]
+        assert_eq!(entry.owner_uid, None);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

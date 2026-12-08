@@ -11,9 +11,9 @@ import { isSearchQueryWithinByteLimit } from "./search-query";
 import { validActionName } from "./file-action-names";
 import { formatExportLine } from "./export-lines";
 import { toggleAllResults } from "./result-selection";
+import { compareResults, folderCounts, isFolderCountSort, type SortMode } from "./result-sort";
 
 type Theme = "cyan" | "purple" | "green" | "orange";
-type SortMode = "name-asc" | "name-desc" | "size-desc" | "modified-desc";
 type MatchMode = "all" | "any";
 type FileKind = "image" | "document" | "audio" | "text";
 const builtinPresets = {
@@ -43,6 +43,10 @@ interface FileEntry {
   extension: string;
   sizeBytes: number;
   modifiedAt: number | null;
+  createdAt?: number | null;
+  ownerUid?: number | null;
+  folderPath?: string;
+  folderKey?: string;
   kind: string;
 }
 
@@ -171,29 +175,15 @@ const initialState: AppState = {
   },
 };
 
-function compareResults(mode: SortMode): (a: FileEntry, b: FileEntry) => number {
-  const byName = (a: FileEntry, b: FileEntry) =>
-    a.displayName.localeCompare(b.displayName, "de", { numeric: true, sensitivity: "base" });
-
-  switch (mode) {
-    case "name-asc":
-      return byName;
-    case "name-desc":
-      return (a, b) => byName(b, a);
-    case "size-desc":
-      return (a, b) => b.sizeBytes - a.sizeBytes || byName(a, b);
-    case "modified-desc":
-      return (a, b) => (b.modifiedAt ?? 0) - (a.modifiedAt ?? 0) || byName(a, b);
-  }
-}
-
 function sortResults(items: FileEntry[], mode: SortMode): FileEntry[] {
-  return [...items].sort(compareResults(mode));
+  return [...items].sort(compareResults(mode, isFolderCountSort(mode) ? folderCounts(items) : undefined));
 }
 
 function mergeSortedResults(existing: FileEntry[], incoming: FileEntry[], mode: SortMode): FileEntry[] {
   if (existing.length === 0) return sortResults(incoming, mode);
   if (incoming.length === 0) return existing;
+  // Folder counts change with each batch; a linear merge would use obsolete ranks.
+  if (isFolderCountSort(mode)) return sortResults([...existing, ...incoming], mode);
 
   const compare = compareResults(mode);
   const right = sortResults(incoming, mode);
@@ -537,6 +527,8 @@ const ui = {
   copyPath: byId<HTMLButtonElement>("copy-path"),
   previewSize: byId<HTMLElement>("preview-size"),
   previewModified: byId<HTMLElement>("preview-modified"),
+  previewCreated: byId<HTMLElement>("preview-created"),
+  previewOwner: byId<HTMLElement>("preview-owner"),
   previewKind: byId<HTMLElement>("preview-kind"),
   previewActions: byId<HTMLElement>("preview-actions"),
   previewCopy: byId<HTMLButtonElement>("preview-copy"),
@@ -817,6 +809,8 @@ function renderPreview(): void {
     ui.copyPath.hidden = true;
     ui.previewSize.textContent = "–";
     ui.previewModified.textContent = "–";
+    ui.previewCreated.parentElement!.hidden = true;
+    ui.previewOwner.parentElement!.hidden = true;
     ui.previewKind.textContent = "–";
     return;
   }
@@ -833,6 +827,10 @@ function renderPreview(): void {
   ui.copyPath.hidden = false;
   ui.previewSize.textContent = formatBytes(file.sizeBytes);
   ui.previewModified.textContent = formatDate(file.modifiedAt);
+  ui.previewCreated.parentElement!.hidden = false;
+  ui.previewOwner.parentElement!.hidden = false;
+  ui.previewCreated.textContent = formatDate(file.createdAt ?? null);
+  ui.previewOwner.textContent = file.ownerUid == null ? "Unbekannt" : `UID ${file.ownerUid}`;
   ui.previewKind.textContent = file.extension ? file.extension.toUpperCase() : file.kind;
 
   const previewable = new Set(["txt", "md", "csv", "json", "log", "ini", "toml", "yaml", "yml", "xml", "html", "htm", "css", "js", "ts", "py", "rs", "sh", "conf"])
@@ -1202,6 +1200,7 @@ async function startFileAction(): Promise<void> {
         // Nach dem Verschieben wären die alten Trefferpfade ungültig.
         const movedIds = new Set(files.map((file) => file.id));
         state.results = state.results.filter((file) => !movedIds.has(file.id));
+        if (isFolderCountSort(state.sort)) state.results = sortResults(state.results, state.sort);
         findingsStats = createFindingsStats();
         addFindingsBatch(findingsStats, state.results);
         state.previewId = null;
@@ -1222,6 +1221,7 @@ async function startFileAction(): Promise<void> {
       // Originalpfade in der Trefferliste stehen bleiben.
       const completedIds = new Set(files.slice(0, completed).map((file) => file.id));
       state.results = state.results.filter((file) => !completedIds.has(file.id));
+      if (isFolderCountSort(state.sort)) state.results = sortResults(state.results, state.sort);
       for (const id of completedIds) state.selectedIds.delete(id);
       findingsStats = createFindingsStats();
       addFindingsBatch(findingsStats, state.results);
