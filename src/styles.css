@@ -1631,3 +1631,24 @@ body[data-theme="orange"] {
 @media (min-width: 1200px) {
   .content-grid { --split-main-min: 480px; }
 }
+
+
+/* The vertical control overlays only the existing padding above metadata. */
+#preview-height-splitter { display: none; }
+@media (min-width: 760px) {
+  .preview-panel { position: relative; --preview-heading-height: 41px; }
+  .preview-panel[data-preview-height-resized] {
+    grid-template-rows: var(--preview-heading-height) clamp(64px, var(--preview-height), calc(100% - var(--preview-heading-height) - 96px)) minmax(0, 1fr);
+  }
+  #preview-height-splitter {
+    display: block; position: absolute; grid-row: 3; grid-column: 1;
+    left: 0; right: 0; top: 0; height: 8px;
+    cursor: row-resize; touch-action: none; user-select: none; z-index: 3;
+  }
+  #preview-height-splitter:hover, #preview-height-splitter:focus-visible, #preview-height-splitter[data-dragging] {
+    background: var(--accent); outline: 1px solid var(--accent); outline-offset: -1px;
+  }
+}
+@media (min-width: 1200px) {
+  .preview-panel { --preview-heading-height: 56px; }
+}

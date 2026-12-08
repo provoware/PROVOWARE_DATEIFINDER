@@ -395,3 +395,6 @@ NI-20261208-03: TypeScript-Gate auf ad7ed13 (Quality 48164743817, Frontend 14782
 
 
 NI-20261208-03: Checkpoint ece2cea Quality 48168074186 und Hardening 48168074116 PASS. Erster Innen-Splitter für die Vorschau: vorhandener Zwischenraum, Maus/Stift/Touch per Pointer Capture, Tastatur (Pfeile, Home/End, Enter-Reset), Doppelklick-Reset, Breitenbegrenzung für Trefferliste und Vorschau; mobile Einspaltenansicht unverändert. Nur lokaler Layoutzustand, keine neuen Rechte oder Speicherung. Playwright-Test für Tastatur, Ziehen, Grenzen, Reset und Mobile ergänzt. Vertikaler Innen-Splitter, Themes/Zoom/echte Wayland-Prüfung sowie CI des neuen HEAD offen; keine Freigabe.
+
+
+NI-20261208-03: Vertikaler Innen-Splitter zwischen Bild-/Textvorschau und Metadaten vorbereitet; gemeinsame Pointer-/Tastaturlogik für beide Achsen, 64 px Medienminimum und 96 px Metadatenreserve bei ausreichender Fensterhöhe, Skalierungsfaktor anhand Border-Box, kein zusätzlicher Grid-Track, kein IPC und keine Persistenz. Pfeile, Home/End, Enter und Doppelklick; mobile Stapelansicht unverändert. Playwright-Test für Grenzen, Reset, vier Themes und Maus ergänzt. REQUIRES grüne Quality und Hardening auf 330cfa4 vor Übernahme in PR #110. Neuer Commit noch nicht getestet; native Wayland- und Zoom-Abnahme offen. Keine Releasefreigabe.

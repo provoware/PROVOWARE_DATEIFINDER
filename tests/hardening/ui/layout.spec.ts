@@ -1035,3 +1035,42 @@ test("preview splitter is keyboard and pointer adjustable, bounded, and resets",
   await page.setViewportSize({ width: 700, height: 800 });
   await expect(splitter).toBeHidden();
 });
+
+
+test("preview height splitter preserves details, resets and follows themes", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installSearchAdapter(page);
+  await page.goto("/");
+  const splitter = page.getByRole("separator", { name: "Höhe der Bild- und Textvorschau" });
+  const media = page.locator("#preview-media");
+  const height = () => media.evaluate((element) => element.offsetHeight);
+  await expect(splitter).toBeVisible();
+  const original = await height();
+  await splitter.focus();
+  await splitter.press("ArrowDown");
+  await expect.poll(height).toBe(original + 10);
+  await splitter.press("ArrowLeft");
+  await expect.poll(height).toBe(original + 10);
+  await splitter.press("End");
+  await expect.poll(height).toBe(64);
+  await splitter.press("Home");
+  await expect.poll(height).toBe(Number(await splitter.getAttribute("aria-valuemax")));
+  await expect.poll(() => page.locator("#preview-content").evaluate((element) => element.clientHeight)).toBeGreaterThanOrEqual(96);
+  await splitter.press("Enter");
+  await expect.poll(height).toBe(original);
+  for (const theme of themes) {
+    await page.locator("#theme-select").selectOption(theme);
+    await expect.poll(height).toBe(original);
+  }
+  const box = await splitter.boundingBox();
+  if (!box) throw new Error("Missing height splitter geometry");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + 30, { steps: 3 });
+  await page.mouse.up();
+  await expect.poll(height).toBeGreaterThan(original);
+  await splitter.press("Enter");
+  await expect.poll(height).toBe(original);
+  await page.setViewportSize({ width: 700, height: 800 });
+  await expect(splitter).toBeHidden();
+});

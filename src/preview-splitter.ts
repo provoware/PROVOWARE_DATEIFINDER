@@ -1,11 +1,20 @@
 /** Local layout only: no native commands, storage, or file permissions. */
-export function installPreviewSplitter(handle: HTMLElement, preview: HTMLElement): () => void {
+export function installPreviewSplitter(handle: HTMLElement, preview: HTMLElement, axis: "width" | "height" = "width"): () => void {
   const grid = handle.parentElement;
   if (!grid) return () => {};
-  const minimum = 160;
-  let drag: { id: number; x: number; width: number; scale: number } | null = null;
+  const vertical = axis === "height";
+  const minimum = vertical ? 64 : 160;
+  const property = vertical ? "--preview-height" : "--preview-width";
+  const marker = vertical ? "data-preview-height-resized" : "data-preview-resized";
+  const size = () => vertical ? preview.offsetHeight : preview.offsetWidth;
+  const coordinate = (event: PointerEvent) => vertical ? event.clientY : event.clientX;
+  let drag: { id: number; position: number; size: number; scale: number } | null = null;
   const bounds = () => {
     const css = getComputedStyle(grid);
+    if (vertical) {
+      const heading = Number.parseFloat(css.getPropertyValue("--preview-heading-height")) || 41;
+      return Math.max(minimum, Math.floor(grid.clientHeight - heading - 96));
+    }
     const gap = Number.parseFloat(css.columnGap) || 0;
     const main = Number.parseFloat(css.getPropertyValue("--split-main-min")) || 280;
     return Math.max(minimum, Math.floor(grid.clientWidth - gap - main));
@@ -14,34 +23,37 @@ export function installPreviewSplitter(handle: HTMLElement, preview: HTMLElement
     const max = bounds();
     handle.setAttribute("aria-valuemin", String(minimum));
     handle.setAttribute("aria-valuemax", String(max));
-    handle.setAttribute("aria-valuenow", String(Math.max(minimum, Math.min(max, preview.offsetWidth))));
-    handle.setAttribute("aria-valuetext", preview.offsetWidth + " Pixel Vorschau");
+    handle.setAttribute("aria-valuenow", String(Math.max(minimum, Math.min(max, size()))));
+    handle.setAttribute("aria-valuetext", size() + " Pixel Vorschau");
   };
   const setWidth = (width: number) => {
     const next = Math.max(minimum, Math.min(bounds(), Math.round(width)));
-    grid.style.setProperty("--preview-width", next + "px");
-    grid.dataset.previewResized = "";
+    grid.style.setProperty(property, next + "px");
+    grid.setAttribute(marker, "");
     sync();
   };
   const reset = () => {
-    delete grid.dataset.previewResized;
-    grid.style.removeProperty("--preview-width");
+    grid.removeAttribute(marker);
+    grid.style.removeProperty(property);
     sync();
   };
   const start = (event: PointerEvent) => {
     if (!event.isPrimary || event.button !== 0 || drag || !handle.getClientRects().length) return;
-    if (grid.clientWidth <= 0) return;
-    const scale = grid.getBoundingClientRect().width / grid.clientWidth;
+    const layoutSize = vertical ? grid.offsetHeight : grid.offsetWidth;
+    if (layoutSize <= 0) return;
+    const rect = grid.getBoundingClientRect();
+    const scale = (vertical ? rect.height : rect.width) / layoutSize;
     if (!Number.isFinite(scale) || scale <= 0) return;
     try { handle.setPointerCapture(event.pointerId); } catch { return; }
-    drag = { id: event.pointerId, x: event.clientX, width: preview.offsetWidth, scale };
+    drag = { id: event.pointerId, position: coordinate(event), size: size(), scale };
     handle.dataset.dragging = "";
     handle.focus({ preventScroll: true });
     event.preventDefault();
   };
   const move = (event: PointerEvent) => {
     if (!drag || drag.id !== event.pointerId) return;
-    setWidth(drag.width + (drag.x - event.clientX) / drag.scale);
+    const delta = (coordinate(event) - drag.position) / drag.scale;
+    setWidth(drag.size + (vertical ? delta : -delta));
   };
   const stop = (event?: PointerEvent) => {
     if (!drag || (event && event.pointerId !== drag.id)) return;
@@ -53,8 +65,10 @@ export function installPreviewSplitter(handle: HTMLElement, preview: HTMLElement
   const key = (event: KeyboardEvent) => {
     const step = event.shiftKey ? 40 : 10;
     switch (event.key) {
-      case "ArrowLeft": setWidth(preview.offsetWidth + step); break;
-      case "ArrowRight": setWidth(preview.offsetWidth - step); break;
+      case "ArrowLeft": if (vertical) return; setWidth(size() + step); break;
+      case "ArrowRight": if (vertical) return; setWidth(size() - step); break;
+      case "ArrowDown": if (!vertical) return; setWidth(size() + step); break;
+      case "ArrowUp": if (!vertical) return; setWidth(size() - step); break;
       case "Home": setWidth(bounds()); break;
       case "End": setWidth(minimum); break;
       case "Enter": reset(); break;

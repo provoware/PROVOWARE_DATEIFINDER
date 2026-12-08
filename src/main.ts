@@ -1437,6 +1437,8 @@ function safeMessage(error: unknown): string {
 async function initialize(): Promise<void> {
   const stopSplitter = installPreviewSplitter(byId<HTMLElement>("preview-splitter"), byId<HTMLElement>("preview-pane"));
   window.addEventListener("pagehide", stopSplitter, { once: true });
+  const stopHeightSplitter = installPreviewSplitter(byId<HTMLElement>("preview-height-splitter"), byId<HTMLElement>("preview-media"), "height");
+  window.addEventListener("pagehide", stopHeightSplitter, { once: true });
   try {
     state.platform = await getPlatformCapabilities();
   } catch (error) {
