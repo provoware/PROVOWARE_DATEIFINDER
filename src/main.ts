@@ -14,6 +14,7 @@ import { toggleAllResults } from "./result-selection";
 import { compareResults, folderCounts, isFolderCountSort, type SortMode } from "./result-sort";
 import { startResourceMonitor, type ResourceSample } from "./resource-monitor";
 import { installWindowResize, type ResizeDirection } from "./window-resize";
+import { installPaneResize } from "./pane-resize";
 
 type Theme = "cyan" | "purple" | "green" | "orange";
 type MatchMode = "all" | "any";
@@ -1466,12 +1467,13 @@ async function initialize(): Promise<void> {
   const storedMatchMode = await loadMatchMode().catch(() => null);
   if (storedMatchMode) state.matchMode = storedMatchMode;
 
-  const [storedPresets, storedZoom, storedRoot, storedQuery, storedContentSearch] = await Promise.all([
+  const [storedPresets, storedZoom, storedRoot, storedQuery, storedContentSearch, storedPaneRatios] = await Promise.all([
     settings.get<unknown>("searchPresets").catch(() => null),
     settings.get<unknown>("zoom").catch(() => null),
     settings.get<unknown>("lastRoot").catch(() => null),
     settings.get<unknown>("lastQuery").catch(() => null),
     settings.get<unknown>("searchContents").catch(() => null),
+    settings.get<unknown>("paneRatios").catch(() => null),
   ]);
   searchPresets = parsePresets(storedPresets);
   state.searchContents = storedContentSearch === true;
@@ -1479,6 +1481,13 @@ async function initialize(): Promise<void> {
   if (typeof storedQuery === "string" && storedQuery.length <= 4096) ui.query.value = storedQuery;
   const preferredZoom = normalizeZoom(storedZoom);
   if (preferredZoom !== 1) await changeZoom(preferredZoom);
+  let paneSaveQueue = Promise.resolve();
+  installPaneResize(storedPaneRatios, (ratios) => {
+    paneSaveQueue = paneSaveQueue.then(async () => {
+      await settings.set("paneRatios", ratios);
+      await settings.save();
+    }).catch((error) => console.warn("Fensteraufteilung konnte nicht gespeichert werden", error));
+  });
 
   await listenSearchEvents({
     onBatch(payload) {

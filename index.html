@@ -63,7 +63,7 @@
 
         <section class="content-grid">
           <div class="main-column">
-            <section class="panel search-panel" aria-labelledby="search-heading">
+            <section id="search-pane" class="panel search-panel" aria-labelledby="search-heading">
               <h2 id="search-heading" class="sr-only">Suche</h2>
               <form id="search-form" class="search-row">
                 <label class="search-box"><span class="search-symbol" aria-hidden="true">⌕</span><input id="query-input" type="search" placeholder="z. B. rechnung 2025" autocomplete="off" spellcheck="false" aria-label="Dateinamen suchen" aria-describedby="query-help" /></label>
@@ -87,6 +87,7 @@
               </div>
             </section>
 
+            <div id="search-splitter" class="pane-splitter" role="separator" aria-orientation="horizontal" aria-controls="search-pane" aria-label="Höhe der Suche ändern" tabindex="0" title="Ziehen oder Pfeiltasten; Doppelklick setzt zurück"></div>
             <section class="panel results-panel" aria-labelledby="results-title">
               <div class="panel-heading"><h2 id="results-title">Ergebnisse <span id="result-count">(0 Dateien)</span></h2><div class="results-tools"><button id="insights-toggle" type="button" aria-label="Fund-Statistik ein- oder ausblenden" aria-controls="insights-panel" aria-expanded="false" hidden>▥ Grafik</button><label><span class="sr-only">Sortierung</span><select id="sort-select" aria-label="Sortierung"><option value="name-asc">Name (A–Z)</option><option value="name-desc">Name (Z–A)</option><option value="size-desc">Größe ↓</option><option value="size-asc">Größe ↑</option><option value="modified-desc">Geändert ↓</option><option value="modified-asc">Geändert ↑</option><option value="created-desc">Erstellt ↓</option><option value="created-asc">Erstellt ↑</option><option value="folder-asc">Ordner A–Z</option><option value="folder-desc">Ordner Z–A</option><option value="type-asc">Typ A–Z</option><option value="type-desc">Typ Z–A</option><option value="owner-asc">Besitzer (UID) ↑</option><option value="owner-desc">Besitzer (UID) ↓</option><option value="count-desc">Ordnertreffer ↓</option><option value="count-asc">Ordnertreffer ↑</option></select></label><button id="cancel-search" class="icon-button" type="button" title="Suche abbrechen" aria-label="Suche abbrechen" disabled>■</button></div></div>
               <div class="results-overview">
@@ -129,7 +130,8 @@
             </section>
           </div>
 
-          <aside class="panel preview-panel" aria-labelledby="preview-title">
+          <div id="preview-splitter" class="pane-splitter" role="separator" aria-orientation="vertical" aria-controls="preview-pane" aria-label="Breite der Vorschau ändern" tabindex="0" title="Ziehen oder Pfeiltasten; Doppelklick setzt zurück"></div>
+          <aside id="preview-pane" class="panel preview-panel" aria-labelledby="preview-title">
             <div class="panel-heading"><h2 id="preview-title"><span class="accent-dot"></span> Vorschau</h2></div>
             <div class="preview-media">
               <div id="preview-visual" class="preview-visual" data-kind="empty" data-symbol="⌕" data-caption="Datei auswählen" aria-hidden="true"><div class="preview-sun"></div><div class="preview-wave"></div></div>

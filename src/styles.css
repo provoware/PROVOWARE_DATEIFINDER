@@ -1610,3 +1610,41 @@ body[data-theme="orange"] {
 .resize-northwest { top: 0; left: 0; cursor: nwse-resize; }
 .resize-southeast { bottom: 0; right: 0; cursor: nwse-resize; }
 .resize-southwest { bottom: 0; left: 0; cursor: nesw-resize; }
+
+
+.pane-splitter { display: none; }
+@media (min-width: 1200px) and (min-height: 700px) {
+  .content-grid {
+    position: relative;
+    grid-template-columns: minmax(0, 1fr) var(--preview-width, clamp(315px, 21vw, 390px));
+  }
+  .main-column {
+    position: relative;
+    grid-template-rows: var(--search-height, 210px) minmax(0, 1fr);
+  }
+  .search-panel { overflow-y: auto; }
+  .pane-splitter {
+    display: block;
+    position: absolute;
+    z-index: 4;
+    touch-action: none;
+    user-select: none;
+    border-radius: 4px;
+    background: transparent;
+  }
+  .pane-splitter:hover, .pane-splitter:focus-visible { background: rgba(var(--accent-rgb), .55); }
+  #preview-splitter {
+    top: 0;
+    bottom: 0;
+    width: 8px;
+    right: calc(var(--preview-width, clamp(315px, 21vw, 390px)) + var(--gap) / 2 - 4px);
+    cursor: ew-resize;
+  }
+  #search-splitter {
+    left: 0;
+    right: 0;
+    height: 8px;
+    top: calc(var(--search-height, 210px) + var(--gap) / 2 - 4px);
+    cursor: ns-resize;
+  }
+}

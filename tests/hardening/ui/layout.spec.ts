@@ -1003,3 +1003,40 @@ test("browser without a desktop resize adapter has no active window handles", as
   await page.goto("/");
   await expect(page.locator("#window-resize-handles")).toBeHidden();
 });
+
+
+test("desktop splitters resize, reset and stay hidden in compact mode", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installSearchAdapter(page);
+  await page.goto("/");
+  const preview = page.locator("#preview-pane");
+  const search = page.locator("#search-pane");
+  const v = page.locator("#preview-splitter");
+  const h = page.locator("#search-splitter");
+  await expect(v).toBeVisible();
+  await expect(h).toBeVisible();
+  const width = await preview.evaluate(node => node.offsetWidth);
+  const height = await search.evaluate(node => node.offsetHeight);
+  await v.focus();
+  await v.press("ArrowLeft");
+  await expect.poll(() => preview.evaluate(node => node.offsetWidth)).toBe(width + 16);
+  await h.focus();
+  await h.press("ArrowDown");
+  await expect.poll(() => search.evaluate(node => node.offsetHeight)).toBe(height + 16);
+  await h.press("Escape");
+  await expect.poll(() => search.evaluate(node => node.offsetHeight)).toBe(height);
+  await v.press("Escape");
+  await expect.poll(() => preview.evaluate(node => node.offsetWidth)).toBe(width);
+  const box = await v.boundingBox();
+  if (!box) throw new Error("Splitter fehlt");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 - 30, box.y + box.height / 2, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(() => preview.evaluate(node => node.offsetWidth)).toBe(width + 30);
+  await page.setViewportSize({ width: 768, height: 512 });
+  await expect(v).toBeHidden();
+  await expect(h).toBeHidden();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect.poll(() => preview.evaluate(node => node.offsetWidth)).toBe(width + 30);
+});
