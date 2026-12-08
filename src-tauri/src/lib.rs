@@ -4,6 +4,8 @@ mod file_actions;
 mod image_preview;
 #[cfg(target_os = "linux")]
 mod preview_cache;
+#[cfg(target_os = "linux")]
+mod system_trash;
 mod quick_notes;
 use file_actions::{
     perform_file_action, valid_name, valid_session_id, ActionKind, ActionOptions, MAX_ACTION_FILES,
@@ -727,6 +729,7 @@ fn restore_saved_root(
 fn start_search(
     app: AppHandle,
     registry: State<'_, SearchRegistry>,
+    action_registry: State<'_, FileActionRegistry>,
     allowed_roots: State<'_, AllowedRoots>,
     request: SearchRequest,
 ) -> Result<(), String> {
@@ -761,6 +764,13 @@ fn start_search(
 
     let cancelled = Arc::new(AtomicBool::new(false));
     {
+        let actions = action_registry
+            .0
+            .lock()
+            .map_err(|_| "Dateiaktionsstatus blockiert.")?;
+        if !actions.is_empty() {
+            return Err("Bitte die laufende Dateiaktion zuerst beenden.".into());
+        }
         let mut sessions = registry
             .0
             .lock()
@@ -920,6 +930,15 @@ async fn execute_file_action(
     {
         return Err("Bitte die laufende Suche vor Dateiaktionen beenden.".into());
     }
+    if request.action == "trash" {
+        #[cfg(target_os = "linux")]
+        {
+            return trash_preview_file(app, &registry, &search_registry, &allowed_roots, request)
+                .await;
+        }
+        #[cfg(not(target_os = "linux"))]
+        return Err("Systempapierkorb wird derzeit nur unter Linux unterstützt.".into());
+    }
     let kind = ActionKind::parse(&request.action)?;
     if let Some(name) = &request.new_folder_name {
         if !valid_name(name) {
@@ -980,6 +999,14 @@ async fn execute_file_action(
             .map_err(|_| "Dateiaktionsstatus blockiert.")?;
         if !active.is_empty() {
             return Err("Es läuft bereits eine Dateiaktion. Bitte warten oder abbrechen.".into());
+        }
+        if !search_registry
+            .0
+            .lock()
+            .map_err(|_| "Suchstatus blockiert.")?
+            .is_empty()
+        {
+            return Err("Bitte die laufende Suche zuerst beenden.".into());
         }
         active.insert(request.session_id.clone(), flag.clone());
     }
@@ -1051,6 +1078,94 @@ async fn execute_file_action(
     Ok(Some(FileActionResult {
         completed: outcome.completed,
         destination: outcome.destination.to_string_lossy().into_owned(),
+    }))
+}
+
+#[cfg(target_os = "linux")]
+struct TrashSession {
+    registry: FileActionRegistry,
+    id: String,
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for TrashSession {
+    fn drop(&mut self) {
+        if let Ok(mut active) = self.registry.0.lock() {
+            active.remove(&self.id);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+async fn trash_preview_file(
+    app: AppHandle,
+    registry: &FileActionRegistry,
+    search_registry: &SearchRegistry,
+    roots: &AllowedRoots,
+    request: FileActionRequest,
+) -> Result<Option<FileActionResult>, String> {
+    if request.path_keys.len() != 1
+        || request.expected_identities.len() != 1
+        || request.new_folder_name.is_some()
+        || request.archive_name.is_some()
+    {
+        return Err("Nur eine bestätigte Vorschau-Datei ist für den Papierkorb erlaubt.".into());
+    }
+    let expected = request.expected_identities[0]
+        .clone()
+        .filter(|value| !value.is_empty() && value.len() <= 256)
+        .ok_or("Dateiidentität fehlt. Bitte erneut suchen.")?;
+    let root = decode_path(&request.root_path_key)?
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let path = validated_allowed_file(roots, &request.root_path_key, &request.path_keys[0])?;
+    let verified = file_actions::preflight_sources(&root, std::slice::from_ref(&path))?;
+    file_actions::verify_expected_identities(&verified, &request.expected_identities)?;
+
+    let flag = Arc::new(AtomicBool::new(false));
+    {
+        let mut active = registry
+            .0
+            .lock()
+            .map_err(|_| "Dateiaktionsstatus blockiert.")?;
+        if !active.is_empty()
+            || !search_registry
+                .0
+                .lock()
+                .map_err(|_| "Suchstatus blockiert.")?
+                .is_empty()
+        {
+            return Err("Bitte laufende Suche oder Dateiaktion zuerst beenden.".into());
+        }
+        active.insert(request.session_id.clone(), flag.clone());
+    }
+    let guard = TrashSession {
+        registry: registry.clone(),
+        id: request.session_id,
+    };
+    let confirmed = app
+        .dialog()
+        .message(format!(
+            "Diese einzelne Datei in den Systempapierkorb verschieben?\n\n{path:?}\n\nWiederherstellung über den Papierkorb des Dateimanagers. Kein endgültiges Löschen."
+        ))
+        .title("In Papierkorb verschieben")
+        .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancelCustom(
+            "In Papierkorb".into(),
+            "Abbrechen".into(),
+        ))
+        .blocking_show();
+    if !confirmed {
+        return Ok(None);
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
+        system_trash::trash_one(&root, &path, &expected, &flag)
+    })
+    .await
+    .map_err(|error| format!("Papierkorb-Aktion nicht abschließbar: {error}"))??;
+    Ok(Some(FileActionResult {
+        completed: 1,
+        destination: "Systempapierkorb".into(),
     }))
 }
 

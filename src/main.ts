@@ -78,7 +78,7 @@ interface SearchCancelledPayload {
   sessionId: string;
 }
 
-type FileActionKind = "copy" | "move" | "zip";
+type FileActionKind = "copy" | "move" | "zip" | "trash";
 
 interface FileActionRequest {
   sessionId: string;
@@ -457,6 +457,8 @@ const ui = {
   fileActionDescription: byId<HTMLElement>("file-action-description"),
   fileActionSummary: byId<HTMLElement>("file-action-summary"),
   fileActionCreateFolder: byId<HTMLInputElement>("file-action-create-folder"),
+  fileActionCreateFolderLabel: byId<HTMLElement>("file-action-create-folder-label"),
+  fileActionSafety: byId<HTMLElement>("file-action-safety"),
   fileActionFolderLabel: byId<HTMLElement>("file-action-folder-label"),
   fileActionFolderName: byId<HTMLInputElement>("file-action-folder-name"),
   fileActionArchiveLabel: byId<HTMLElement>("file-action-archive-label"),
@@ -528,6 +530,7 @@ const ui = {
   previewActions: byId<HTMLElement>("preview-actions"),
   previewCopy: byId<HTMLButtonElement>("preview-copy"),
   previewMove: byId<HTMLButtonElement>("preview-move"),
+  previewTrash: byId<HTMLButtonElement>("preview-trash"),
 };
 
 function setStatus(
@@ -785,6 +788,8 @@ function renderPreview(): void {
   const canAct = Boolean(file && state.sourcePathKey && state.platform.canPickFolder && !state.searching && !state.fileActionBusy);
   ui.previewCopy.disabled = !canAct;
   ui.previewMove.disabled = !canAct;
+  ui.previewTrash.hidden = state.platform.platform !== "linux";
+  ui.previewTrash.disabled = !canAct || !file?.fileIdentity;
   if (!file) {
     changePreviewRequest("");
     ui.previewVisual.hidden = false;
@@ -1065,12 +1070,18 @@ function showFileAction(kind: FileActionKind, previewOnly = false): void {
   const preview = previewOnly ? currentPreview() : null;
   const selected = previewOnly ? (preview ? [preview] : []) : selectedFiles();
   if (!selected.length || selected.length > 100 || state.searching || state.fileActionBusy || !state.sourcePathKey || !state.platform.canPickFolder || ui.fileActionDialog.open) return;
+  if (kind === "trash" && (!previewOnly || !preview?.fileIdentity || state.platform.platform !== "linux")) return;
   selectedAction = kind;
   actionTarget = { root: state.sourcePathKey, files: [...selected] };
-  ui.fileActionTitle.textContent = kind === "copy" ? "Dateien kopieren" : kind === "move" ? "Dateien verschieben" : "ZIP-Archiv erstellen";
-  ui.fileActionDescription.textContent = kind === "move"
-    ? "Quellen werden erst nach erfolgreicher Kopie und Nachprüfung entfernt."
+  ui.fileActionTitle.textContent = kind === "trash" ? "In Papierkorb verschieben" : kind === "copy" ? "Dateien kopieren" : kind === "move" ? "Dateien verschieben" : "ZIP-Archiv erstellen";
+  ui.fileActionDescription.textContent = kind === "trash"
+    ? "Nur die angezeigte Datei wird in den Systempapierkorb verschoben."
+    : kind === "move" ? "Quellen werden erst nach erfolgreicher Kopie und Nachprüfung entfernt."
     : "Die Originaldateien bleiben erhalten.";
+  ui.fileActionCreateFolderLabel.hidden = kind === "trash";
+  ui.fileActionSafety.textContent = kind === "trash"
+    ? "Kein endgültiges Löschen. Wiederherstellung im Papierkorb des Dateimanagers. Wenn der Datenträger keinen Papierkorb unterstützt, wird abgebrochen."
+    : "✓ Prüfung vor und nach dem Kopieren · Keine vorhandene Datei wird überschrieben · Temporäre Daten werden bei Fehlern entfernt. Bei Verschieben wird die Quelle erst nach erfolgreicher Prüfung gelöscht.";
   const totalBytes = selected.reduce((sum, file) => sum + file.sizeBytes, 0);
   ui.fileActionSummary.textContent = previewOnly && preview
     ? `Nur Vorschau-Datei: ${preview.displayName} · ${formatBytes(totalBytes)} · max. 8 GB je Aktion`
@@ -1082,9 +1093,9 @@ function showFileAction(kind: FileActionKind, previewOnly = false): void {
   ui.fileActionArchiveName.value = "DateiFinder-Auswahl.zip";
   ui.fileActionProgress.hidden = true;
   ui.fileActionByteDetail.hidden = true;
-  ui.fileActionFeedback.textContent = "Zielordner wird vor dem Start von dir ausgewählt.";
+  ui.fileActionFeedback.textContent = kind === "trash" ? "Native Bestätigung erforderlich." : "Zielordner wird vor dem Start von dir ausgewählt.";
   ui.fileActionStart.disabled = false;
-  ui.fileActionStart.textContent = "Zielordner wählen und starten";
+  ui.fileActionStart.textContent = kind === "trash" ? "Papierkorb bestätigen …" : "Zielordner wählen und starten";
   ui.fileActionCancel.textContent = "Schließen";
   ui.fileActionDialog.showModal();
 }
@@ -1136,7 +1147,7 @@ async function startFileAction(): Promise<void> {
     ui.fileActionStart.disabled = true;
     return;
   }
-  const newFolderName = ui.fileActionCreateFolder.checked ? ui.fileActionFolderName.value : null;
+  const newFolderName = selectedAction !== "trash" && ui.fileActionCreateFolder.checked ? ui.fileActionFolderName.value : null;
   const archiveName = selectedAction === "zip" ? ui.fileActionArchiveName.value : null;
   if ((newFolderName !== null && !validActionName(newFolderName))
     || (archiveName !== null && (!validActionName(archiveName) || !archiveName.toLowerCase().endsWith(".zip")))) {
@@ -1156,21 +1167,21 @@ async function startFileAction(): Promise<void> {
   ui.fileActionCreateFolder.disabled = true;
   ui.fileActionFolderName.disabled = true;
   ui.fileActionArchiveName.disabled = true;
-  ui.fileActionFeedback.textContent = "Bitte im Systemdialog den Zielordner auswählen. Abbrechen ist möglich.";
+  ui.fileActionFeedback.textContent = selectedAction === "trash" ? "Bitte die native Papierkorb-Bestätigung prüfen." : "Bitte im Systemdialog den Zielordner auswählen. Abbrechen ist möglich.";
   render();
   try {
     const result = await executeFileAction(request);
     if (result === null) {
-      ui.fileActionFeedback.textContent = "Zielauswahl abgebrochen. Keine Datei verändert.";
-      setStatus("Dateiaktion nicht gestartet", "Es wurde kein Zielordner gewählt.");
+      ui.fileActionFeedback.textContent = selectedAction === "trash" ? "Papierkorb nicht bestätigt. Keine Datei verändert." : "Zielauswahl abgebrochen. Keine Datei verändert.";
+      setStatus("Dateiaktion nicht gestartet", selectedAction === "trash" ? "Keine Papierkorb-Bestätigung." : "Es wurde kein Zielordner gewählt.");
     } else {
       ui.fileActionProgress.hidden = false;
       ui.fileActionProgress.setAttribute("aria-valuenow", "100");
       ui.fileActionProgress.setAttribute("aria-valuetext", "Erfolgreich abgeschlossen und geprüft");
       ui.fileActionProgressBar.style.width = "100%";
-      ui.fileActionFeedback.textContent = `✓ ${result.completed} Datei(en) erfolgreich geprüft und gespeichert: ${result.destination}`;
+      ui.fileActionFeedback.textContent = selectedAction === "trash" ? "✓ Datei im Systempapierkorb. Wiederherstellen im Dateimanager möglich." : `✓ ${result.completed} Datei(en) erfolgreich geprüft und gespeichert: ${result.destination}`;
       setStatus("Dateiaktion abgeschlossen", `${result.completed} Datei(en) · ${result.destination}`);
-      if (selectedAction === "move") {
+      if (selectedAction === "move" || selectedAction === "trash") {
         // Nach dem Verschieben wären die alten Trefferpfade ungültig.
         const movedIds = new Set(files.map((file) => file.id));
         state.results = state.results.filter((file) => !movedIds.has(file.id));
@@ -1496,6 +1507,7 @@ async function initialize(): Promise<void> {
 
   ui.previewCopy.addEventListener("click", () => showFileAction("copy", true));
   ui.previewMove.addEventListener("click", () => showFileAction("move", true));
+  ui.previewTrash.addEventListener("click", () => showFileAction("trash", true));
   ui.actionCopy.addEventListener("click", () => showFileAction("copy"));
   ui.actionMove.addEventListener("click", () => showFileAction("move"));
   ui.actionZip.addEventListener("click", () => showFileAction("zip"));

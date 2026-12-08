@@ -122,7 +122,7 @@
               <img id="image-preview" class="image-preview" alt="Bildinhalt der ausgewählten Datei" hidden>
               <pre id="text-preview" class="text-preview" aria-label="Textinhalt der ausgewählten Datei" tabindex="0" hidden></pre>
             </div>
-            <div id="preview-content" class="preview-content"><strong id="preview-name">Keine Datei ausgewählt</strong><span id="preview-summary">–</span><dl><div><dt>Pfad:</dt><dd><span id="preview-path">–</span><button id="copy-path" type="button" aria-label="Dateipfad kopieren" title="Vollständigen Dateipfad kopieren" hidden>⧉</button></dd></div><div><dt>Größe:</dt><dd id="preview-size">–</dd></div><div><dt>Geändert:</dt><dd id="preview-modified">–</dd></div><div><dt>Typ:</dt><dd id="preview-kind">–</dd></div></dl><div id="preview-actions" class="preview-actions" aria-label="Aktionen nur für die Vorschau-Datei" hidden><button id="preview-copy" class="file-action-button" type="button" disabled>Kopieren</button><button id="preview-move" class="file-action-button" type="button" disabled>Verschieben</button></div></div>
+            <div id="preview-content" class="preview-content"><strong id="preview-name">Keine Datei ausgewählt</strong><span id="preview-summary">–</span><dl><div><dt>Pfad:</dt><dd><span id="preview-path">–</span><button id="copy-path" type="button" aria-label="Dateipfad kopieren" title="Vollständigen Dateipfad kopieren" hidden>⧉</button></dd></div><div><dt>Größe:</dt><dd id="preview-size">–</dd></div><div><dt>Geändert:</dt><dd id="preview-modified">–</dd></div><div><dt>Typ:</dt><dd id="preview-kind">–</dd></div></dl><div id="preview-actions" class="preview-actions" aria-label="Aktionen nur für die Vorschau-Datei" hidden><button id="preview-copy" class="file-action-button" type="button" disabled>Kopieren</button><button id="preview-move" class="file-action-button" type="button" disabled>Verschieben</button><button id="preview-trash" class="file-action-button" type="button" hidden disabled>In Papierkorb</button></div></div>
           </aside>
         </section>
 
@@ -181,14 +181,14 @@
       <div class="help-dialog-heading"><h2 id="file-action-title">Dateien kopieren</h2><p id="file-action-description">Die Dateien bleiben am ursprünglichen Ort erhalten.</p></div>
       <div class="file-action-fields">
         <p id="file-action-summary" class="file-action-summary">Auswahl prüfen …</p>
-        <label class="file-action-checkbox"><input id="file-action-create-folder" type="checkbox" /> Im Ziel einen neuen Unterordner anlegen</label>
+        <label id="file-action-create-folder-label" class="file-action-checkbox"><input id="file-action-create-folder" type="checkbox" /> Im Ziel einen neuen Unterordner anlegen</label>
         <label id="file-action-folder-label" for="file-action-folder-name" hidden>Name des neuen Ordners
           <input id="file-action-folder-name" type="text" maxlength="100" autocomplete="off" placeholder="z. B. Archiv 2026" />
         </label>
         <label id="file-action-archive-label" for="file-action-archive-name" hidden>ZIP-Dateiname
           <input id="file-action-archive-name" type="text" maxlength="100" value="DateiFinder-Auswahl.zip" spellcheck="false" />
         </label>
-        <p class="file-action-safety">✓ Prüfung vor und nach dem Kopieren · Keine vorhandene Datei wird überschrieben · Temporäre Daten werden bei Fehlern entfernt. Bei Verschieben wird die Quelle erst nach erfolgreicher Prüfung gelöscht.</p>
+        <p id="file-action-safety" class="file-action-safety">✓ Prüfung vor und nach dem Kopieren · Keine vorhandene Datei wird überschrieben · Temporäre Daten werden bei Fehlern entfernt. Bei Verschieben wird die Quelle erst nach erfolgreicher Prüfung gelöscht.</p>
         <div id="file-action-progress" class="file-action-progress" role="progressbar" aria-label="Dateiaktion" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden><span id="file-action-progress-bar"></span></div>
         <p id="file-action-byte-detail" class="file-action-byte-detail" aria-live="off" hidden>0 B von 0 B verarbeitet</p>
         <p id="file-action-feedback" class="file-action-feedback" role="status" aria-live="polite"></p>

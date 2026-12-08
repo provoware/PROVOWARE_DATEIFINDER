@@ -29,7 +29,7 @@ test("TXT export distinguishes literal backslashes from encoded controls", () =>
 
 async function installSearchAdapter(
   page: import("@playwright/test").Page,
-  options: { listenerFailure?: boolean; itemCount?: number; limitReached?: boolean; reportedResultCount?: number; kinds?: string[]; sizes?: number[]; modifiedTimes?: (number | null)[]; names?: string[]; extensions?: string[]; previewContent?: string; imageModes?: ("valid" | "broken" | "denied")[]; delayFirstImage?: boolean; actionDelayMs?: number } = {},
+  options: { listenerFailure?: boolean; itemCount?: number; limitReached?: boolean; reportedResultCount?: number; kinds?: string[]; sizes?: number[]; modifiedTimes?: (number | null)[]; names?: string[]; extensions?: string[]; previewContent?: string; imageModes?: ("valid" | "broken" | "denied")[]; delayFirstImage?: boolean; actionDelayMs?: number; linuxTrash?: "success" | "cancel" | "unsupported" } = {},
 ) {
   await page.addInitScript((testOptions) => {
     const {
@@ -46,6 +46,7 @@ async function installSearchAdapter(
       limitReached = false,
       reportedResultCount = itemCount,
       actionDelayMs = 0,
+      linuxTrash,
     } = testOptions;
     const runtime = window as typeof window & {
       __lastSearchRequest?: unknown;
@@ -65,7 +66,7 @@ async function installSearchAdapter(
     window.__DATEIFINDER_TEST_ADAPTER__ = {
       async getPlatformCapabilities() {
         return {
-          platform: "browser-test",
+          platform: linuxTrash ? "linux" : "browser-test",
           canPickFolder: true,
           canOpenFile: false,
           canRevealFile: false,
@@ -145,6 +146,11 @@ async function installSearchAdapter(
       },
       async executeFileAction(request) {
         runtime.__lastFileActionRequest = request;
+        if (request.action === "trash") {
+          if (linuxTrash === "cancel") return null;
+          if (linuxTrash === "unsupported") throw new Error("Systempapierkorb nicht verfügbar");
+          return { completed: 1, destination: "Systempapierkorb" };
+        }
         const phase = request.action === "zip" ? "ZIP: Dateien vorbereitet"
           : request.action === "move" ? "Datei wird verschoben" : "Datei wird kopiert";
         runtime.__fileActionProgress?.({ sessionId: request.sessionId, completed: 0, total: request.pathKeys.length, bytesCompleted: 512, bytesTotal: 2048, bytesPerSecond: 1024, phase });
@@ -818,5 +824,35 @@ for (const action of ["copy", "move"] as const) {
     await page.locator("#file-action-cancel").click();
     await expect(page.locator("#selection-summary")).toHaveText("1 Datei ausgewählt.");
     await expect(page.locator(".result-row")).toHaveCount(action === "move" ? 1 : 2);
+  });
+}
+
+for (const outcome of ["success", "cancel", "unsupported"] as const) {
+  test("native trash preview handles " + outcome + " without affecting other selected files", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await installSearchAdapter(page, { itemCount: 2, names: ["a.pdf", "b.pdf"], linuxTrash: outcome });
+    await page.goto("/");
+    await page.locator("#choose-source-nav").click();
+    await page.locator("#query-input").fill("pdf");
+    await page.locator("#search-button").click();
+    await expect(page.locator("#status-title")).toHaveText("2 Dateien gefunden");
+    await page.locator(".result-row").nth(0).click();
+    await page.locator(".result-row").nth(1).click();
+    await page.locator("#preview-trash").click();
+    await expect(page.locator("#file-action-summary")).toContainText("Nur Vorschau-Datei: b.pdf");
+    await expect(page.locator("#file-action-create-folder-label")).toBeHidden();
+    await page.locator("#file-action-start").click();
+    await expect(page.locator("#file-action-feedback")).toContainText(
+      outcome === "success" ? "Datei im Systempapierkorb" : outcome === "cancel" ? "Papierkorb nicht bestätigt" : "Systempapierkorb nicht verfügbar");
+    const request = await page.evaluate(() => (window as typeof window & {
+      __lastFileActionRequest?: Record<string, unknown>;
+    }).__lastFileActionRequest);
+    expect(request).toMatchObject({
+      action: "trash", pathKeys: ["invoice-key-1"], expectedIdentities: ["identity-1"],
+      newFolderName: null, archiveName: null,
+    });
+    await page.locator("#file-action-cancel").click();
+    await expect(page.locator(".result-row")).toHaveCount(outcome === "success" ? 1 : 2);
+    await expect(page.locator("#selection-summary")).toContainText(outcome === "success" ? "1 Datei ausgewählt" : "2 Dateien ausgewählt");
   });
 }

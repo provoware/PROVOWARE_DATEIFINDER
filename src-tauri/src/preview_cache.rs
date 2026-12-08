@@ -188,7 +188,7 @@ mod tests {
         assert_eq!(cache.get(&key("a")).as_deref(), Some(&b"aaa"[..]));
         assert_eq!(cache.get(&key("c")).as_deref(), Some(&b"ccc"[..]));
         assert!(cache.file.metadata().unwrap().len() <= (2 * MAX_ENTRY) as u64);
-        assert!(SLOT_COUNT * MAX_ENTRY <= MAX_DISK_BYTES);
+        const { assert!(SLOT_COUNT * MAX_ENTRY <= MAX_DISK_BYTES) };
     }
 
     #[test]
