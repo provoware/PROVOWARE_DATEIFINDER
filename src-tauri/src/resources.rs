@@ -148,7 +148,10 @@ mod tests {
         assert_eq!(field(status, "VmSize:", true), None);
         assert_eq!(field("VmRSS: 4 MB", "VmRSS:", true), None);
         assert_eq!(field("VmRSS: 4 kB\nVmRSS: 5 kB", "VmRSS:", true), None);
-        assert_eq!(field("read_bytes: 4096\n", "read_bytes:", false), Some(4096));
+        assert_eq!(
+            field("read_bytes: 4096\n", "read_bytes:", false),
+            Some(4096)
+        );
         assert_eq!(field("read_bytes: -1", "read_bytes:", false), None);
     }
 
