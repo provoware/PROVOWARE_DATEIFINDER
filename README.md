@@ -48,6 +48,8 @@ Lokale Dateinamen schnell durchsuchen – **Tauri 2 + Vanilla TypeScript + HTML/
 
 ## Status
 
+**Browser-Testschutz (02.11.2026, PR #88):** Playwright begrenzt einzelne Browseraktionen auf 15 Sekunden und Navigationen auf 30 Sekunden. Die bisherige 30-Sekunden-Testgrenze, 30-Sekunden-Serverstartgrenze und die bestehenden CI-Jobgrenzen bleiben unverändert. Vier Vertragsprüfungen einschließlich Negativfällen gegen fehlende, falsche und außerhalb des Browserbereichs platzierte Zeitgrenzen sichern die Konfiguration ab. Das betrifft ausschließlich die Testumgebung, nicht die Laufzeit der Dateisuche. Eine erfolgreiche CI-Prüfung ersetzt keine reale Kubuntu-Endabnahme.
+
 **v0.1.1 – Foundation Frozen / Desktop Search MVP**
 
 - ✅ Foundation-Baseline auf `e01ff57` eingefroren
@@ -309,3 +311,13 @@ Entwürfe #84/#85 werden erst bei nachgewiesener inhaltlicher Gleichwertigkeit u
 - Die alten Entwürfe **#84 und #85 sind geschlossen (SUPERSEDED), ungemergt**. Ihr Code und die neuen Schutztests liegen gesammelt in **#93**, der weiterhin ausdrücklich ein **Entwurf** bleibt.
 - Aktuell **9 offene PRs**, alle Entwürfe: **#79, #80, #81, #82, #83, #88, #93, #94, #95** (zuvor 11). Keine Funktion aus #93 wurde nach `main` übernommen.
 - Dieser Dokumentationsnachtrag besitzt einen eigenen neuen Commit und benötigt **erneut** passende GitHub-CI, bevor er als vollständig geprüft gelten kann. Kein Stable-Release, keine Nutzer-Endabnahme.
+
+**Prüfrobustheit (02.11.2026, Entwurf):** Der Zeitzonen-Regressionstest für die Trefferstatistik begrenzt seine eigenen Node-Unterprozesse auf 30 Sekunden. Ein zusätzlicher Negativtest prüft, dass ein blockierter Unterprozess mit `ETIMEDOUT` endet und nicht als erfolgreicher Test zählt. Die reale Kubuntu-Endabnahme bleibt offen.
+
+### Unicode-Schutz bei Suchbegriffen (Entwurf 03.11.2026)
+
+Bei einer direkten Suche und beim manuellen Speichern einer Suchvorlage werden isolierte, ungültige UTF-16-Surrogatzeichen abgewiesen. Ohne diese Prüfung würde JavaScripts `TextEncoder` solche Zeichen unbemerkt durch das Ersatzzeichen U+FFFD ersetzen, sodass der tatsächliche Suchbegriff vom eingegebenen abweicht. Gültige Emojis, andere Unicode-Schriften und die bisherige 4.096-Byte-Grenze bleiben erhalten. Der neue Regressionstest `tests/search-query.test.mjs` läuft im Frontend-Qualitätsablauf. Importierte Altvorlagen werden beim Laden noch nicht auf diese Zeichen geprüft; die Suchausführung verweigert sie sicher. Diese Änderung ist nur im PR-Entwurf, nicht in `main`; die reale Kubuntu-Endabnahme bleibt offen.
+
+### Konsolidierte PR-Bereinigung (08.12.2026)
+
+Die verbleibenden Entwicklungsentwürfe #93, #94 und #95 werden in #93 gemeinsam geprüft. Die ursprünglichen Änderungen und Regressionstests bleiben erhalten. #94 und #95 bleiben bis zum nachgewiesenen Merge und der Integrationsprüfung offen; historische CI-Ergebnisse sind keine Freigabe des neuen Sammelcommits. Kein Stable-Release; Kubuntu-Endabnahme ausstehend.
