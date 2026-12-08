@@ -62,6 +62,15 @@
 
 [ ] 2026-12-08 | P1 · PR-Konsolidierung | #93 + #94 + #95 gemeinsam in #93 prüfen | fertig wenn: Quality und Hardening auf Sammel-HEAD erfolgreich, Merge und Push-Quality bestätigt, #94/#95 nach Inhaltsnachweis als ersetzt abgeschlossen; keine Releasefreigabe.
 
+[x] 2026-12-08 | P1 · Ursprünglicher PR-Rückstand | 17/17 ursprüngliche PR-Inhalte integriert; Sammel-Merges #93/#108 und CLI #104 nachgewiesen; letzter Push-Quality noch offen.
+[ ] 2026-12-08 | P1 · #109 / #103 | Tauri 2.13 + Dialog 2.9 synchronisiert; Cargo-/npm-Locks aus Läufen 48085460566/48085896105 verifiziert | fertig wenn: Quality + Hardening auf finalem HEAD, Merge + Push-Quality; keine erweiterten Capabilities.
+[ ] 2026-12-08 | P1 · #99 | Nachgerücktes Vite 8.4.1 integrieren, CI und Push-Quality bestätigen.
+[ ] 2026-12-08 | P1 · Abschluss | Reale Kubuntu-Paketierung, Nutzer-Endabnahme und Releaseentscheidung separat; kein Stable-Release.
+
+[ ] 2026-12-08 | P1 · CI-Infrastruktur | Hardening-Timeouts 48084677043/48086289436 bei regionalen Ubuntu-Spiegeln; #103 kombiniert #99 + #103, begrenzt APT-Zugriff und nutzt offiziellen HTTPS-Spiegel. Fertig bei gemeinsamem Quality/Hardening-PASS, Merge und Push-Quality, anschließend #99 mit Inhaltsnachweis schließen.
+
+[~] CI-Nachtrag: Hardening 48097494958 lief trotz erster Korrektur weiter über us-east-1.ec2.archive.ubuntu.com und erreichte das 10-min-Schrittlimit; Quality 48097495024 PASS. Zweiter gezielter Patch erfasst aktive .list- und .sources-Dateien auf dem temporären Runner, prüft verbliebene EC2-Spiegel und setzt APT-Timeouts auch explizit. Joblimit 30 min, Schrittlimit 10 min, Signaturprüfung und Testumfang unverändert. Neue CI ausstehend.
+
 # Nächste Iteration – Nutzerauftrag 08.12.2026 (NI-20261208)
 REQUIRES: Abschluss des eingefrorenen PR-Plans #99/#103; Hardening 48097494958 scheiterte erneut beim APT-Schritt (10-min-Timeout), Quality erfolgreich. Neue Arbeiten isolierter Draft; keine Integration ohne erneute Quality/Hardening-Gates. Referenz 768x512, vier Themes, 200%, minimale Capabilities, virtuelle Liste und Originalschutz beibehalten.
 [ ] P1 NI-20261208-01 | One-Click-Presets | vorhandene speicherbare Vorlagen erweitern, nicht duplizieren.
@@ -112,3 +121,5 @@ REQUIRES: Abschluss des eingefrorenen PR-Plans #99/#103; Hardening 48097494958 s
 [~] NI-20261208-07/08: Quality Frontend/Golden auf eaa614c erfolgreich; Hardening 48133540902 erreichte TIEF nach erfolgreicher APT-Installation, Rustfmt-Diff in image_preview.rs anhand Log exakt übernommen (kein Test-PASS für neuen HEAD). Direkte Vorschau-Buttons Kopieren/Verschieben nutzen vorhandenen geprüften Zielordnerdialog und Rust-Dateiaktionspfad; bestätigter Root und Einzeltreffer werden eingefroren, veränderte Auswahl blockiert, erneuter Start nach Erfolg gesperrt. Zwei Mehrfachauswahl-Playwright-Tests ergänzt, URL-Freigabetest prüft nun Bilddecodierung statt CSP-blockierbarem fetch. Papierkorb/Restore bleiben gesonderte P0-Aufgaben. Neue CI ausstehend; #99/#103 weiterhin REQUIRES.
 
 [~] NI-20261208-07: TypeScript-Gate 48134256641 / Job 147718350332 meldete TS2532 in Vorschau-Dateiname (noUncheckedIndexedAccess). Explizit geprüfte Preview-Referenz statt ungesichertem Arrayzugriff eingesetzt; keine Änderung der Aktionsziel-Auswahl. Neue CI ausstehend.
+
+[~] Integrationscheckpoint 08.12.2026: #103 mit Quality 48134017618 und Hardening 48134017857 PASS, Squash-Merge ab9765d; sieben geänderte Blobs exakt auf main bestätigt. #110 wird ohne Force-Push mit main zusammengeführt. Tauri 2.13/Dialog 2.9/Vite 8.4.1 und Rust-Mindestversion 1.92 bleiben erhalten; nur direkte libc-Referenz der Vorschau im Cargo-Lock ergänzt. Historische TODO-Einträge beider Zweige bleiben vollständig erhalten. Push-Quality auf main und kombinierte neue CI erforderlich.
