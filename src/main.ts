@@ -340,7 +340,7 @@ async function cancelFileAction(sessionId: string): Promise<void> {
 
 async function listenFileActionProgress(listener: (payload: FileActionProgress) => void): Promise<UnlistenFn> {
   if (browserTestAdapter?.listenFileActionProgress) return browserTestAdapter.listenFileActionProgress(listener);
-  return listen<FileActionProgress>("file-action-progress", ({ payload }) => listener(payload));
+  return listen<FileActionProgress>("file-action-progress", ({ payload }) => listener(payload), { target: { kind: "WebviewWindow", label: "main" } });
 }
 
 async function openFile(rootPathKey: string, pathKey: string): Promise<void> {
@@ -385,10 +385,10 @@ async function saveMatchMode(mode: MatchMode): Promise<void> {
 async function listenSearchEvents(listeners: SearchListeners): Promise<UnlistenFn[]> {
   if (browserTestAdapter?.listenSearchEvents) return browserTestAdapter.listenSearchEvents(listeners);
   return Promise.all([
-    listen<SearchBatchPayload>("search-batch", ({ payload }) => listeners.onBatch(payload)),
-    listen<SearchProgressPayload>("search-progress", ({ payload }) => listeners.onProgress(payload)),
-    listen<SearchFinishedPayload>("search-finished", ({ payload }) => listeners.onFinished(payload)),
-    listen<SearchCancelledPayload>("search-cancelled", ({ payload }) => listeners.onCancelled(payload)),
+    listen<SearchBatchPayload>("search-batch", ({ payload }) => listeners.onBatch(payload), { target: { kind: "WebviewWindow", label: "main" } }),
+    listen<SearchProgressPayload>("search-progress", ({ payload }) => listeners.onProgress(payload), { target: { kind: "WebviewWindow", label: "main" } }),
+    listen<SearchFinishedPayload>("search-finished", ({ payload }) => listeners.onFinished(payload), { target: { kind: "WebviewWindow", label: "main" } }),
+    listen<SearchCancelledPayload>("search-cancelled", ({ payload }) => listeners.onCancelled(payload), { target: { kind: "WebviewWindow", label: "main" } }),
   ]);
 }
 

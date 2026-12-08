@@ -289,3 +289,15 @@ test("detached window shell has fixed identity and no frontend IPC permissions",
   assert.doesNotMatch(page, /<script\b/u);
   assert.deepEqual(JSON.parse(tauriConfig).app.security.capabilities.sort(), ["desktop-main", "mobile-main"]);
 });
+
+
+test("search and file-action events stay targeted to the main webview window", () => {
+  for (const event of ["search-batch", "search-progress", "search-cancelled", "search-finished", "file-action-progress"]) {
+    assert.ok(rust.includes('tauri::EventTarget::webview_window("main"),\n'), "explicit target");
+    const emitted = new RegExp('\\.emit_to\\(\\s*tauri::EventTarget::webview_window\\("main"\\),\\s*"' + event + '"', "u");
+    assert.match(rust, emitted);
+    assert.doesNotMatch(rust, new RegExp('\\.emit\\(\\s*"' + event + '"', "u"));
+    const listener = frontend.split("\n").find((line) => line.includes('"' + event + '"') && line.includes("listen<"));
+    assert.ok(listener?.includes('target: { kind: "WebviewWindow", label: "main" }'), event);
+  }
+});
