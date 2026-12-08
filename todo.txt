@@ -61,3 +61,8 @@
 [ ] 2026-11-03 | P2 · Unicode-Suchbegriffe | Ungültige isolierte UTF-16-Surrogate vor der Suchübergabe abweisen (separater PR-Entwurf) | prüfen: reproduzierter Altfehler; 3/3 lokale Node-Regressionstests, GitHub-Quality auf finalem PR-HEAD und spätere Kubuntu-Endabnahme | fertig wenn: PR manuell geprüft/integriert, CI erfolgreich und bestehende Emoji-/Byte-Grenzen erhalten; importierte Altvorlagen separat bewerten.
 
 [ ] 2026-12-08 | P1 · PR-Konsolidierung | #93 + #94 + #95 gemeinsam in #93 prüfen | fertig wenn: Quality und Hardening auf Sammel-HEAD erfolgreich, Merge und Push-Quality bestätigt, #94/#95 nach Inhaltsnachweis als ersetzt abgeschlossen; keine Releasefreigabe.
+
+[x] 2026-12-08 | P1 · Ursprünglicher PR-Rückstand | 17/17 ursprüngliche PR-Inhalte integriert; Sammel-Merges #93/#108 und CLI #104 nachgewiesen; letzter Push-Quality noch offen.
+[ ] 2026-12-08 | P1 · #109 / #103 | Tauri 2.13 + Dialog 2.9 synchronisiert; Cargo-/npm-Locks aus Läufen 48085460566/48085896105 verifiziert | fertig wenn: Quality + Hardening auf finalem HEAD, Merge + Push-Quality; keine erweiterten Capabilities.
+[ ] 2026-12-08 | P1 · #99 | Nachgerücktes Vite 8.4.1 integrieren, CI und Push-Quality bestätigen.
+[ ] 2026-12-08 | P1 · Abschluss | Reale Kubuntu-Paketierung, Nutzer-Endabnahme und Releaseentscheidung separat; kein Stable-Release.

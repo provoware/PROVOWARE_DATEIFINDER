@@ -321,3 +321,9 @@ Bei einer direkten Suche und beim manuellen Speichern einer Suchvorlage werden i
 ### Konsolidierte PR-Bereinigung (08.12.2026)
 
 Die verbleibenden Entwicklungsentwürfe #93, #94 und #95 werden in #93 gemeinsam geprüft. Die ursprünglichen Änderungen und Regressionstests bleiben erhalten. #94 und #95 bleiben bis zum nachgewiesenen Merge und der Integrationsprüfung offen; historische CI-Ergebnisse sind keine Freigabe des neuen Sammelcommits. Kein Stable-Release; Kubuntu-Endabnahme ausstehend.
+
+### PR-Bereinigung und Tauri-Synchronisierung (08.12.2026)
+
+Alle 17 ursprünglich offenen PR-Inhalte sind über Einzel- und Sammel-Merges integriert. #93 enthält #94/#95 (Inhaltsnachweis und Push-Quality 48075266438); #108 enthält die ursprünglichen Updates #98/#99/#100/#103/#105/#106 (Push-Quality 48077414101). #104 führt CLI 2.13.0 mit expliziten Linux-Bundlezielen DEB, RPM und AppImage ein (Merge b5d8a04, PR-CI erfolgreich, Push-Quality noch ausstehend). Die nachgerückten Updates #99 (Vite 8.4.1) und #103 (API 2.13.0) sind davon getrennt.
+
+#103 / #109: GTK-Konflikt im isolierten Cargo-Lauf 48085203076 reproduziert; Dialog 2.9.0 beseitigt die Auflösungsblockade. Cargo- und npm-Lockdateien aus erfolgreichen Läufen 48085460566 und 48085896105 übernommen und anhand der Git-Blob-Kennungen verifiziert. Rust-Mindestversion 1.92; Tauri/API 2.13.0, Build 2.8.0, Dialog Rust/JS 2.9.0. Neue gemeinsame Quality-/Hardening-Prüfung sowie main-CI und reale Kubuntu-Paketierungs-/Endabnahme stehen aus. Keine Releasefreigabe.
