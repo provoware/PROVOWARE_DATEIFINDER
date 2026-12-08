@@ -68,3 +68,5 @@
 [ ] 2026-12-08 | P1 · Abschluss | Reale Kubuntu-Paketierung, Nutzer-Endabnahme und Releaseentscheidung separat; kein Stable-Release.
 
 [ ] 2026-12-08 | P1 · CI-Infrastruktur | Hardening-Timeouts 48084677043/48086289436 bei regionalen Ubuntu-Spiegeln; #103 kombiniert #99 + #103, begrenzt APT-Zugriff und nutzt offiziellen HTTPS-Spiegel. Fertig bei gemeinsamem Quality/Hardening-PASS, Merge und Push-Quality, anschließend #99 mit Inhaltsnachweis schließen.
+
+[~] CI-Nachtrag: Hardening 48097494958 lief trotz erster Korrektur weiter über us-east-1.ec2.archive.ubuntu.com und erreichte das 10-min-Schrittlimit; Quality 48097495024 PASS. Zweiter gezielter Patch erfasst aktive .list- und .sources-Dateien auf dem temporären Runner, prüft verbliebene EC2-Spiegel und setzt APT-Timeouts auch explizit. Joblimit 30 min, Schrittlimit 10 min, Signaturprüfung und Testumfang unverändert. Neue CI ausstehend.
