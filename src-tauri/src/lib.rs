@@ -26,7 +26,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
-    time::{Instant, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -182,6 +182,9 @@ pub enum BuiltinPreset {
     Pdf,
     Audio,
     Documents,
+    LargeFiles,
+    RecentlyModified,
+    LongUnchanged,
 }
 
 fn matches_builtin(preset: BuiltinPreset, root: &Path, path: &Path, extension: &str) -> bool {
@@ -190,6 +193,9 @@ fn matches_builtin(preset: BuiltinPreset, root: &Path, path: &Path, extension: &
         BuiltinPreset::Pdf => extension.eq_ignore_ascii_case("pdf"),
         BuiltinPreset::Audio => classify(extension) == "audio",
         BuiltinPreset::Documents => classify(extension) == "document",
+        BuiltinPreset::LargeFiles
+        | BuiltinPreset::RecentlyModified
+        | BuiltinPreset::LongUnchanged => true,
         BuiltinPreset::CameraPhotos => {
             if classify(extension) != "image" || extension.eq_ignore_ascii_case("svg") {
                 return false;
@@ -224,6 +230,28 @@ fn matches_builtin(preset: BuiltinPreset, root: &Path, path: &Path, extension: &
                     });
             camera_name || in_photo_folder
         }
+    }
+}
+
+const LARGE_FILE_BYTES: u64 = 100_000_000;
+const RECENT_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+const OLD_AGE: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+
+fn matches_builtin_metadata(
+    preset: BuiltinPreset,
+    size: u64,
+    modified: Option<SystemTime>,
+    reference: SystemTime,
+) -> bool {
+    match preset {
+        BuiltinPreset::LargeFiles => size >= LARGE_FILE_BYTES,
+        BuiltinPreset::RecentlyModified => modified
+            .and_then(|time| reference.duration_since(time).ok())
+            .is_some_and(|age| age <= RECENT_AGE),
+        BuiltinPreset::LongUnchanged => modified
+            .and_then(|time| reference.duration_since(time).ok())
+            .is_some_and(|age| age >= OLD_AGE),
+        _ => true,
     }
 }
 
@@ -552,6 +580,7 @@ where
             };
         }
     };
+    let reference_time = SystemTime::now();
     let mut queue = VecDeque::from([canonical_root.clone()]);
     let mut batch = Vec::with_capacity(batch_size);
     let mut scanned_count = 0usize;
@@ -647,6 +676,17 @@ where
                     continue;
                 }
             };
+
+            if filters.builtin_preset.is_some_and(|preset| {
+                !matches_builtin_metadata(
+                    preset,
+                    metadata.len(),
+                    metadata.modified().ok(),
+                    reference_time,
+                )
+            }) {
+                continue;
+            }
 
             if !name_matches {
                 if metadata.len() > MAX_TEXT_BYTES || !is_readable_text(&entry.path()) {
@@ -1674,6 +1714,84 @@ mod tests {
         assert!(matches(BuiltinPreset::AllImages, "icon.svg", "svg"));
         assert!(matches(BuiltinPreset::Audio, "sound.wav", "wav"));
         assert!(matches(BuiltinPreset::Documents, "letter.odt", "odt"));
+    }
+
+    #[test]
+    fn builtin_metadata_profiles_have_exact_bounds() {
+        use super::{
+            matches_builtin_metadata, BuiltinPreset, LARGE_FILE_BYTES, OLD_AGE, RECENT_AGE,
+        };
+        use std::time::Duration;
+
+        let reference = std::time::UNIX_EPOCH + OLD_AGE + Duration::from_secs(10);
+        let matches =
+            |preset, size, modified| matches_builtin_metadata(preset, size, modified, reference);
+        assert!(!matches(
+            BuiltinPreset::LargeFiles,
+            LARGE_FILE_BYTES - 1,
+            None
+        ));
+        assert!(matches(BuiltinPreset::LargeFiles, LARGE_FILE_BYTES, None));
+        assert!(matches(
+            BuiltinPreset::RecentlyModified,
+            0,
+            Some(reference - RECENT_AGE)
+        ));
+        assert!(!matches(
+            BuiltinPreset::RecentlyModified,
+            0,
+            Some(reference - RECENT_AGE - Duration::from_nanos(1))
+        ));
+        assert!(matches(
+            BuiltinPreset::LongUnchanged,
+            0,
+            Some(reference - OLD_AGE)
+        ));
+        assert!(!matches(
+            BuiltinPreset::LongUnchanged,
+            0,
+            Some(reference - OLD_AGE + Duration::from_nanos(1))
+        ));
+        for preset in [
+            BuiltinPreset::RecentlyModified,
+            BuiltinPreset::LongUnchanged,
+        ] {
+            assert!(!matches(preset, 0, None));
+            assert!(!matches(
+                preset,
+                0,
+                Some(reference + Duration::from_secs(1))
+            ));
+        }
+    }
+
+    #[test]
+    fn builtin_large_file_scan_filters_before_result_count() {
+        use super::{BuiltinPreset, LARGE_FILE_BYTES};
+        let root = temp_test_dir("large-builtin");
+        fs::write(root.join("small.bin"), b"a").unwrap();
+        let large = fs::File::create(root.join("large.bin")).unwrap();
+        large.set_len(LARGE_FILE_BYTES).unwrap();
+        drop(large);
+        let cancelled = AtomicBool::new(false);
+        let types = HashSet::new();
+        let outcome = scan_directory(
+            root.clone(),
+            ScanFilters {
+                tokens: &[],
+                match_mode: MatchMode::All,
+                file_types: &types,
+                search_contents: false,
+                builtin_preset: Some(BuiltinPreset::LargeFiles),
+            },
+            2,
+            10,
+            &cancelled,
+            |_| {},
+        );
+        assert_eq!(outcome.result_count, 1);
+        assert!(!outcome.limit_reached);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

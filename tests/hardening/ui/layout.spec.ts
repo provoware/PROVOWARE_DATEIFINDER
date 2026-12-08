@@ -877,3 +877,25 @@ test("built-in PDF search requires approved root and leaves ordinary query intac
   expect(request).toMatchObject({ rootPathKey: "test-root", query: "", builtinPreset: "pdf", fileTypes: [], searchContents: false });
   await expect(page.locator("#query-input")).toHaveValue("meine normale Suche");
 });
+
+
+test("metadata quick presets send only an explicit profile and the approved root", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installSearchAdapter(page, { itemCount: 1 });
+  await page.goto("/");
+  await page.locator("#choose-source-nav").click();
+  for (const profile of ["large-files", "recently-modified", "long-unchanged"]) {
+    await page.locator("#presets-quick").click();
+    await page.locator('[data-builtin-preset="' + profile + '"]').click();
+    await expect.poll(() => page.evaluate(() => (window as typeof window & {
+      __lastSearchRequest?: { builtinPreset?: string };
+    }).__lastSearchRequest?.builtinPreset)).toBe(profile);
+    await expect(page.locator("#status-title")).toHaveText("1 Datei gefunden");
+    const request = await page.evaluate(() => (window as typeof window & {
+      __lastSearchRequest?: unknown;
+    }).__lastSearchRequest);
+    expect(request).toMatchObject({
+      rootPathKey: "test-root", query: "", fileTypes: [], searchContents: false,
+    });
+  }
+});

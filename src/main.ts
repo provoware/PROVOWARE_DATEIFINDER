@@ -16,7 +16,12 @@ type Theme = "cyan" | "purple" | "green" | "orange";
 type SortMode = "name-asc" | "name-desc" | "size-desc" | "modified-desc";
 type MatchMode = "all" | "any";
 type FileKind = "image" | "document" | "audio" | "text";
-const builtinPresets = { "camera-photos": "Kamerafotos", "all-images": "Alle Bilder", pdf: "Nur PDF", audio: "Alle Audiodateien", documents: "Alle Dokumente" } as const;
+const builtinPresets = {
+  "camera-photos": "Kamerafotos", "all-images": "Alle Bilder", pdf: "Nur PDF",
+  audio: "Alle Audiodateien", documents: "Alle Dokumente",
+  "large-files": "Ab 100 MB", "recently-modified": "Geändert: letzte 7 Tage",
+  "long-unchanged": "Unverändert: ab 365 Tagen",
+} as const;
 type BuiltinPreset = keyof typeof builtinPresets;
 let activeBuiltinPreset: BuiltinPreset | null = null;
 
@@ -656,7 +661,7 @@ function renderMetrics(): void {
   const types = [...state.fileTypes].map((kind) => kindLabels[kind]);
   ui.metricFilter.textContent = activeBuiltinPreset ? builtinPresets[activeBuiltinPreset] : types.length > 0 ? types.join(", ") : "Alle Typen";
   ui.metricFilter.title = `${ui.metricFilter.textContent} · ${state.matchMode === "all" ? "alle Wörter" : "mindestens ein Wort"}`;
-  if (activeBuiltinPreset) ui.metricFilter.title = `Schnellvorlage: ${builtinPresets[activeBuiltinPreset]} · nur Dateinamen/Pfade und Endungen`;
+  if (activeBuiltinPreset) ui.metricFilter.title = `Schnellvorlage: ${builtinPresets[activeBuiltinPreset]} · keine Inhaltssuche`;
   else if (state.searchContents) ui.metricFilter.title += " · Inhaltssuche aktiv (Text bis 256 KB)";
 }
 
