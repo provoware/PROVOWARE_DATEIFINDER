@@ -1070,8 +1070,8 @@ function showFileAction(kind: FileActionKind, previewOnly = false): void {
     ? "Quellen werden erst nach erfolgreicher Kopie und Nachprüfung entfernt."
     : "Die Originaldateien bleiben erhalten.";
   const totalBytes = selected.reduce((sum, file) => sum + file.sizeBytes, 0);
-  ui.fileActionSummary.textContent = previewOnly
-    ? `Nur Vorschau-Datei: ${selected[0].displayName} · ${formatBytes(totalBytes)} · max. 8 GB je Aktion`
+  ui.fileActionSummary.textContent = previewOnly && preview
+    ? `Nur Vorschau-Datei: ${preview.displayName} · ${formatBytes(totalBytes)} · max. 8 GB je Aktion`
     : `${selected.length.toLocaleString("de-DE")} Dateien · ${formatBytes(totalBytes)} · max. 8 GB je Aktion`;
   ui.fileActionCreateFolder.checked = false;
   ui.fileActionFolderLabel.hidden = true;
