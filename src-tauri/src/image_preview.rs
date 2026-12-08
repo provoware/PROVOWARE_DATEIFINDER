@@ -1,5 +1,7 @@
 //! Bounded, read-only raster previews. No asset protocol or arbitrary file URL.
 #[cfg(target_os = "linux")]
+use crate::preview_cache::{CacheKey, PreviewCache};
+#[cfg(target_os = "linux")]
 use std::{fs, io::Read, os::fd::AsRawFd, os::unix::fs::OpenOptionsExt, path::Path};
 
 const MAX_BYTES: usize = 4 * 1024 * 1024;
@@ -107,7 +109,10 @@ fn validate_raster(bytes: &[u8], extension: &str) -> Result<(), String> {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn read_raster(path: &Path) -> Result<Vec<u8>, String> {
+pub(crate) fn read_raster(
+    path: &Path,
+    mut cache: Option<&mut PreviewCache>,
+) -> Result<Vec<u8>, String> {
     let extension = path
         .extension()
         .and_then(|value| value.to_str())
@@ -118,7 +123,7 @@ pub(crate) fn read_raster(path: &Path) -> Result<Vec<u8>, String> {
     }
     // Never follow a final symlink or block on a substituted FIFO. Check the
     // actual opened descriptor BEFORE reading (including parent-directory swaps).
-    let file = fs::OpenOptions::new()
+    let mut file = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
@@ -132,11 +137,26 @@ pub(crate) fn read_raster(path: &Path) -> Result<Vec<u8>, String> {
     if !metadata.is_file() || metadata.len() > MAX_BYTES as u64 {
         return Err("Keine reguläre Bilddatei oder Bild größer als 4 MiB.".into());
     }
+    let key = CacheKey::new(path, &metadata);
+    if let Some(bytes) = cache.as_mut().and_then(|cache| cache.get(&key)) {
+        let current = file.metadata().map_err(|error| error.to_string())?;
+        if CacheKey::new(path, &current) == key && validate_raster(&bytes, &extension).is_ok() {
+            return Ok(bytes);
+        }
+    }
     let mut bytes = Vec::with_capacity(metadata.len() as usize);
-    file.take(MAX_BYTES as u64 + 1)
+    file.by_ref()
+        .take(MAX_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| format!("Bild konnte nicht gelesen werden: {error}"))?;
+    let current = file.metadata().map_err(|error| error.to_string())?;
+    if CacheKey::new(path, &current) != key {
+        return Err("Bild wurde während der Vorschau verändert.".into());
+    }
     validate_raster(&bytes, &extension)?;
+    if let Some(cache) = cache {
+        cache.put(key, &bytes);
+    }
     Ok(bytes)
 }
 
@@ -210,9 +230,9 @@ mod tests {
         fs::write(&regular, png(2, 2, false)).unwrap();
         symlink(&regular, &link).unwrap();
         fs::create_dir(&not_file).unwrap();
-        let good = read_raster(&regular).is_ok();
-        let rejected_link = read_raster(&link).is_err();
-        let rejected_directory = read_raster(&not_file).is_err();
+        let good = read_raster(&regular, None).is_ok();
+        let rejected_link = read_raster(&link, None).is_err();
+        let rejected_directory = read_raster(&not_file, None).is_err();
         fs::remove_dir_all(&directory).unwrap();
         assert!(good && rejected_link && rejected_directory);
     }

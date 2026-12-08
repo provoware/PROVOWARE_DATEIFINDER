@@ -14,3 +14,4 @@ Quelle: Nutzerauftrag im Chat (19:30). Alle Anforderungen vor finaler Nutzer-End
 - 06: Sortierung nach Erstellung, Ordner, Größe, Trefferanzahl, Besitzer und sinnvolle weitere Kriterien.
 - 07: Aktionen direkt unter/im Vorschaufenster: Kopieren, Verschieben, Löschen ausschließlich per Papierkorb, Wiederherstellung.
 - 08: Vorschau funktioniert im Nutzertest nicht; Ursache untersuchen und echte Vorschau implementieren.
+- 09: Intelligente lokale Cache-Datei bis 1 GB für Bildvorschauen und weitere Inhalte; ressourcenschonend, automatisch begrenzen und pflegen (Nutzerergänzung 08.12.2026).

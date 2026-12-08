@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 mod file_actions;
 #[cfg(any(target_os = "linux", test))]
 mod image_preview;
+#[cfg(target_os = "linux")]
+mod preview_cache;
 mod quick_notes;
 use file_actions::{
     perform_file_action, valid_name, valid_session_id, ActionKind, ActionOptions, MAX_ACTION_FILES,
@@ -861,6 +863,7 @@ impl Drop for ImagePreviewGuard {
 
 #[tauri::command]
 async fn preview_image(
+    app: AppHandle,
     allowed_roots: State<'_, AllowedRoots>,
     root_path_key: String,
     path_key: String,
@@ -872,17 +875,22 @@ async fn preview_image(
         }
         let guard = ImagePreviewGuard;
         let roots = allowed_roots.inner().clone();
+        let cache_dir = app.path().app_cache_dir().ok();
         tauri::async_runtime::spawn_blocking(move || {
             let _guard = guard;
             let file = validated_allowed_file(&roots, &root_path_key, &path_key)?;
-            image_preview::read_raster(&file).map(tauri::ipc::Response::new)
+            let mut cache = cache_dir
+                .as_deref()
+                .and_then(preview_cache::session_cache)
+                .and_then(|cache| cache.lock().ok());
+            image_preview::read_raster(&file, cache.as_deref_mut()).map(tauri::ipc::Response::new)
         })
         .await
         .map_err(|error| format!("Bildvorschau konnte nicht abgeschlossen werden: {error}"))?
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (allowed_roots, root_path_key, path_key);
+        let _ = (app, allowed_roots, root_path_key, path_key);
         Err("Bildvorschau wird auf dieser Plattform noch nicht unterstützt.".into())
     }
 }

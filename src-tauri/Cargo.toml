@@ -24,3 +24,5 @@ tauri-plugin-store = "=2.5.1"
 [target.'cfg(target_os = "linux")'.dependencies]
 # Already locked transitively; use native non-blocking/no-follow open flags.
 libc = "=0.2.189"
+# Already locked transitively; private anonymous cache file.
+tempfile = "=3.27.0"
