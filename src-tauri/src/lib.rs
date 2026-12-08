@@ -7,6 +7,8 @@ mod preview_cache;
 mod quick_notes;
 #[cfg(target_os = "linux")]
 mod system_trash;
+#[cfg(target_os = "linux")]
+mod trash_journal;
 use file_actions::{
     perform_file_action, valid_name, valid_session_id, ActionKind, ActionOptions, MAX_ACTION_FILES,
 };
@@ -1157,9 +1159,22 @@ async fn trash_preview_file(
     if !confirmed {
         return Ok(None);
     }
+    let data_dir = app.path().app_data_dir().map_err(|error| error.to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
+        let journal = trash_journal::TrashJournal::prepare(
+            &data_dir, &guard.id, &root, &path, &expected,
+        )?;
+        let result = system_trash::trash_one(&root, &path, &expected, &flag);
+        let journal_result = journal.finish(result.is_ok());
         let _guard = guard;
-        system_trash::trash_one(&root, &path, &expected, &flag)
+        match (result, journal_result) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Err(error), Ok(())) => Err(error),
+            (result, Err(error)) => Err(format!(
+                "{}. {error}. Bitte Quelle und Systempapierkorb prüfen; nicht automatisch wiederholen.",
+                if result.is_ok() { "Datei in Papierkorb verschoben" } else { "Aktion nicht bestätigt" }
+            )),
+        }
     })
     .await
     .map_err(|error| format!("Papierkorb-Aktion nicht abschließbar: {error}"))??;
