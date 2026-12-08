@@ -6,6 +6,8 @@ mod image_preview;
 mod preview_cache;
 mod quick_notes;
 #[cfg(target_os = "linux")]
+mod resources;
+#[cfg(target_os = "linux")]
 mod system_trash;
 #[cfg(target_os = "linux")]
 mod trash_journal;
@@ -1635,8 +1637,25 @@ async fn export_search_presets(app: AppHandle, contents: String) -> Result<bool,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+#[tauri::command]
+fn process_resources(app: AppHandle) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let sample = app.state::<resources::ResourceSampler>().sample()?;
+        serde_json::to_value(sample).map_err(|error| error.to_string())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = app;
+        Err("Ressourcenmessung derzeit nur unter Linux verfügbar.".into())
+    }
+}
+
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "linux")]
+    let builder = builder.manage(resources::ResourceSampler::default());
+    builder
         .manage(SearchRegistry::default())
         .manage(AllowedRoots::default())
         .manage(FileActionRegistry::default())
@@ -1648,6 +1667,7 @@ pub fn run() {
             start_search,
             cancel_search,
             platform_capabilities,
+            process_resources,
             pick_search_root,
             inspect_saved_root,
             restore_saved_root,
