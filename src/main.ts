@@ -12,6 +12,7 @@ import { validActionName } from "./file-action-names";
 import { formatExportLine } from "./export-lines";
 import { toggleAllResults } from "./result-selection";
 import { compareResults, folderCounts, isFolderCountSort, type SortMode } from "./result-sort";
+import { startResourceMonitor, type ResourceSample } from "./resource-monitor";
 
 type Theme = "cyan" | "purple" | "green" | "orange";
 type MatchMode = "all" | "any";
@@ -246,6 +247,8 @@ interface SearchListeners {
 
 interface BrowserTestAdapter {
   getPlatformCapabilities(): Promise<PlatformCapabilities>;
+  processResources(): Promise<ResourceSample>;
+  resourceWindowVisible(): Promise<boolean>;
   pickDirectory(): Promise<PickedRoot | null>;
   startSearch(request: SearchRequest): Promise<void>;
   cancelSearch(sessionId: string): Promise<void>;
@@ -1434,6 +1437,15 @@ async function initialize(): Promise<void> {
   } catch (error) {
     console.error("Platform capabilities unavailable", error);
     setStatus("Systemfunktionen nicht verfügbar", "Dateizugriffe bleiben aus Sicherheitsgründen deaktiviert.", "error");
+  }
+
+  if (state.platform.platform === "linux" && (!browserTestAdapter || browserTestAdapter.processResources)) {
+    const stopMonitor = startResourceMonitor(
+      byId<HTMLElement>("resource-monitor"),
+      () => browserTestAdapter?.processResources?.() ?? invoke<ResourceSample | null>("process_resources"),
+      async () => browserTestAdapter?.resourceWindowVisible?.() ?? true,
+    );
+    window.addEventListener("pagehide", stopMonitor, { once: true });
   }
 
   const storedTheme = await loadTheme().catch(() => null);

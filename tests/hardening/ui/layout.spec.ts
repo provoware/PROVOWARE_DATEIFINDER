@@ -29,7 +29,7 @@ test("TXT export distinguishes literal backslashes from encoded controls", () =>
 
 async function installSearchAdapter(
   page: import("@playwright/test").Page,
-  options: { listenerFailure?: boolean; itemCount?: number; limitReached?: boolean; reportedResultCount?: number; kinds?: string[]; sizes?: number[]; modifiedTimes?: (number | null)[]; createdTimes?: (number | null)[]; ownerUids?: (number | null)[]; folders?: string[]; names?: string[]; extensions?: string[]; previewContent?: string; imageModes?: ("valid" | "broken" | "denied")[]; delayFirstImage?: boolean; actionDelayMs?: number; linuxTrash?: "success" | "cancel" | "unsupported" } = {},
+  options: { listenerFailure?: boolean; itemCount?: number; limitReached?: boolean; reportedResultCount?: number; kinds?: string[]; sizes?: number[]; modifiedTimes?: (number | null)[]; createdTimes?: (number | null)[]; ownerUids?: (number | null)[]; folders?: string[]; names?: string[]; extensions?: string[]; previewContent?: string; imageModes?: ("valid" | "broken" | "denied")[]; delayFirstImage?: boolean; actionDelayMs?: number; linuxTrash?: "success" | "cancel" | "unsupported"; resources?: boolean } = {},
 ) {
   await page.addInitScript((testOptions) => {
     const {
@@ -50,9 +50,12 @@ async function installSearchAdapter(
       reportedResultCount = itemCount,
       actionDelayMs = 0,
       linuxTrash,
+      resources = false,
     } = testOptions;
     const runtime = window as typeof window & {
       __lastSearchRequest?: unknown;
+      __resourceCalls?: number;
+      __resourceVisible?: boolean;
       __previewRequests?: number;
       __imageRequests?: string[];
       __releaseImage?: () => void;
@@ -69,7 +72,7 @@ async function installSearchAdapter(
     window.__DATEIFINDER_TEST_ADAPTER__ = {
       async getPlatformCapabilities() {
         return {
-          platform: linuxTrash ? "linux" : "browser-test",
+          platform: linuxTrash || resources ? "linux" : "browser-test",
           canPickFolder: true,
           canOpenFile: false,
           canRevealFile: false,
@@ -77,6 +80,13 @@ async function installSearchAdapter(
           supportsPickedFiles: false,
         };
       },
+      ...(resources ? {
+        async processResources() {
+          runtime.__resourceCalls = (runtime.__resourceCalls ?? 0) + 1;
+          return { cpuPercent: 125, ramBytes: 67108864, swapBytes: 0, readBytesPerSecond: null, writeBytesPerSecond: 1048576 };
+        },
+        async resourceWindowVisible() { return runtime.__resourceVisible !== false; },
+      } : {}),
       async pickDirectory() {
         return { path: "/test/Dokumente", pathKey: "test-root" };
       },
@@ -935,4 +945,27 @@ test("metadata sorting in both directions keeps unknown dates and owners last", 
   await order("count-desc", ["a.pdf", "c.pdf", "d.pdf", "b.pdf"]);
   await order("count-asc", ["b.pdf", "a.pdf", "c.pdf", "d.pdf"]);
   await order("type-asc", ["d.pdf", "a.pdf", "b.pdf", "c.pdf"]);
+});
+
+
+test("resource monitor shows real units and stops sampling when the window is not visible", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installSearchAdapter(page, { resources: true });
+  await page.goto("/");
+  await expect(page.locator("#resource-summary")).toHaveText("CPU 125 % · RAM 64 MiB");
+  await page.locator("#resource-summary").click();
+  await expect(page.locator("#resource-detail")).toContainText("SWAP: 0 MiB");
+  await expect(page.locator("#resource-detail")).toContainText("Lesen: –");
+  await expect(page.locator("#resource-detail")).toContainText("Schreiben: 1 MiB/s");
+  const calls = await page.evaluate(() => {
+    const runtime = window as typeof window & { __resourceCalls?: number; __resourceVisible?: boolean };
+    runtime.__resourceVisible = false;
+    return runtime.__resourceCalls;
+  });
+  await page.waitForTimeout(2400);
+  expect(await page.evaluate(() => (window as typeof window & { __resourceCalls?: number }).__resourceCalls)).toBe(calls);
+  await page.evaluate(() => {
+    (window as typeof window & { __resourceVisible?: boolean }).__resourceVisible = true;
+  });
+  await expect.poll(() => page.evaluate(() => (window as typeof window & { __resourceCalls?: number }).__resourceCalls)).toBeGreaterThan(calls ?? 0);
 });
