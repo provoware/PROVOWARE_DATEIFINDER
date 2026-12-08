@@ -61,9 +61,9 @@ jobs:
           sources=(/etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources)
           for source in "${sources[@]}"; do
             [ -f "$source" ] || continue
-            sudo sed -i -E 's#https?://[[:alnum:]-]+\.ec2\.archive\.ubuntu\.com/ubuntu/?#https://archive.ubuntu.com/ubuntu#g' "$source"
-            if grep -Eq 'https?://[[:alnum:]-]+\.ec2\.archive\.ubuntu\.com/ubuntu' "$source"; then
-              echo "::error::Regional Ubuntu mirror remains configured in $source"
+            sudo sed -i -E 's#https?://(azure|[[:alnum:]-]+\.ec2)\.archive\.ubuntu\.com/ubuntu/?#https://archive.ubuntu.com/ubuntu#g' "$source"
+            if grep -Eq 'https?://(azure|[[:alnum:]-]+\.ec2)\.archive\.ubuntu\.com/ubuntu' "$source"; then
+              echo "::error::Regional Azure/EC2 Ubuntu mirror remains configured in $source"
               exit 1
             fi
           done
