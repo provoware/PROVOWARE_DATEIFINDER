@@ -952,7 +952,7 @@ test("resource monitor shows real units and stops sampling when the window is no
   await page.setViewportSize({ width: 1440, height: 900 });
   await installSearchAdapter(page, { resources: true });
   await page.goto("/");
-  await expect(page.locator("#resource-summary")).toHaveText("CPU 125 % · RAM 64 MiB");
+  await expect(page.locator("#resource-summary")).toHaveText("Haupt CPU 125 % · RAM 64 MiB");
   await page.locator("#resource-summary").click();
   await expect(page.locator("#resource-detail")).toContainText("SWAP: 0 MiB");
   await expect(page.locator("#resource-detail")).toContainText("Lesen: –");

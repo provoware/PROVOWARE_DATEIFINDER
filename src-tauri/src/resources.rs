@@ -1,5 +1,7 @@
 //! Bounded Linux process-only sampling. No subprocesses, no file-path IPC.
 use serde::Serialize;
+#[path = "resource_tree.rs"]
+mod resource_tree;
 use std::{
     fs::File,
     io::Read,
@@ -18,6 +20,12 @@ pub(crate) struct ResourceSample {
     swap_bytes: Option<u64>,
     read_bytes_per_second: Option<u64>,
     write_bytes_per_second: Option<u64>,
+    process_count: Option<usize>,
+    tree_cpu_percent: Option<f64>,
+    tree_rss_bytes: Option<u64>,
+    tree_swap_bytes: Option<u64>,
+    tree_read_bytes_per_second: Option<u64>,
+    tree_write_bytes_per_second: Option<u64>,
 }
 
 #[derive(Default)]
@@ -29,6 +37,7 @@ struct Previous {
     read_bytes: Option<u64>,
     write_bytes: Option<u64>,
     sample: ResourceSample,
+    tree: Option<resource_tree::Snapshot>,
 }
 
 fn bounded_read(path: &str) -> Option<String> {
@@ -125,12 +134,27 @@ impl ResourceSampler {
             sample.read_bytes_per_second = rate(read_bytes, previous.read_bytes, elapsed);
             sample.write_bytes_per_second = rate(write_bytes, previous.write_bytes, elapsed);
         }
+        let tree = resource_tree::collect();
+        if let Some(snapshot) = tree.as_ref() {
+            let previous = state.as_ref();
+            let elapsed = previous
+                .map(|value| now.duration_since(value.at).as_secs_f64())
+                .unwrap_or_default();
+            let totals = snapshot.totals(previous.and_then(|value| value.tree.as_ref()), elapsed);
+            sample.process_count = Some(totals.count);
+            sample.tree_cpu_percent = totals.cpu;
+            sample.tree_rss_bytes = totals.rss;
+            sample.tree_swap_bytes = totals.swap;
+            sample.tree_read_bytes_per_second = totals.read;
+            sample.tree_write_bytes_per_second = totals.write;
+        }
         *state = Some(Previous {
             at: now,
             cpu_seconds,
             read_bytes,
             write_bytes,
             sample: sample.clone(),
+            tree,
         });
         Ok(sample)
     }

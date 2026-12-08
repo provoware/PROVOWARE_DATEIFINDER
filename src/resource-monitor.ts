@@ -4,6 +4,12 @@ export interface ResourceSample {
   swapBytes: number | null;
   readBytesPerSecond: number | null;
   writeBytesPerSecond: number | null;
+  processCount?: number | null;
+  treeCpuPercent?: number | null;
+  treeRssBytes?: number | null;
+  treeSwapBytes?: number | null;
+  treeReadBytesPerSecond?: number | null;
+  treeWriteBytesPerSecond?: number | null;
 }
 
 function formatNumber(value: number | null, suffix: string): string {
@@ -46,15 +52,23 @@ export function startResourceMonitor(
     running = true;
     const token = generation;
     try {
-      if (!await visible() || disposed || document.hidden || token !== generation) return;
+      const shown = await visible();
+      if (disposed || document.hidden || token !== generation) return;
+      if (!shown) { clear(); return; }
       const value = await sample();
       if (disposed || document.hidden || token !== generation) return;
       if (value === null) { clear(); return; }
-      summary.textContent = "CPU " + formatNumber(value.cpuPercent, " %") + " · RAM " + mib(value.ramBytes);
+      const tree = value.processCount != null && value.processCount > 0;
+      summary.textContent = (tree ? "CPU " : "Haupt CPU ") + formatNumber(tree ? value.treeCpuPercent ?? null : value.cpuPercent, " %")
+        + " · RAM " + mib(tree ? value.treeRssBytes ?? null : value.ramBytes);
       detail.textContent = "Hauptprozess · CPU pro logischem Kern: " + formatNumber(value.cpuPercent, " %")
         + " · RAM: " + mib(value.ramBytes) + " · SWAP: " + mib(value.swapBytes)
         + " · Lesen: " + mib(value.readBytesPerSecond, true)
-        + " · Schreiben: " + mib(value.writeBytesPerSecond, true);
+        + " · Schreiben: " + mib(value.writeBytesPerSecond, true)
+        + (tree ? " | Prozessbaum (" + value.processCount + " Prozesse) · CPU: " + formatNumber(value.treeCpuPercent ?? null, " %")
+          + " · RSS-Summe: " + mib(value.treeRssBytes ?? null) + " (gemeinsamer Speicher kann mehrfach zählen)"
+          + " · SWAP: " + mib(value.treeSwapBytes ?? null) + " · Lesen: " + mib(value.treeReadBytesPerSecond ?? null, true)
+          + " · Schreiben: " + mib(value.treeWriteBytesPerSecond ?? null, true) : " | Prozessbaum nicht vollständig messbar.");
       failures = 0;
     } catch {
       if (!disposed && !document.hidden && token === generation) {
