@@ -1,20 +1,30 @@
-/* Reuse the main theme and panel tokens, without copying theme definitions. */
-.detached-results {
-  padding: 8px;
-  min-height: 100vh;
-  overflow: auto;
-}
+/* Shared theme tokens, independent responsive layout; no main layout changes. */
+.detached-results { padding: 8px; min-height: 100vh; overflow: auto; }
 .detached-results-panel {
   min-height: calc(100vh - 16px);
+  height: calc(100vh - 16px);
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(100px, 1fr) auto;
+  background: var(--window-bg);
+  overflow: hidden;
 }
-.detached-results-status {
-  align-self: center;
-  justify-self: center;
-  max-width: 40rem;
-  padding: 20px;
-  text-align: center;
-  overflow-wrap: anywhere;
+.detached-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; }
+.detached-controls button {
+  min-height: 34px; padding: 6px 12px; border: 1px solid var(--accent);
+  border-radius: var(--radius-small); background: var(--panel-bg-strong); color: var(--text-primary);
 }
-.detached-results-status p { color: var(--text-secondary); }
+.detached-results-status, .detached-footer { padding: 6px 12px; margin: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
+.detached-results-status[data-error="true"] { color: var(--warning); }
+.detached-table-scroll { min-width: 0; min-height: 0; overflow: auto; }
+.detached-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.detached-table th, .detached-table td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.detached-table th { position: sticky; top: 0; background: var(--panel-bg-strong); }
+.detached-table th:first-child { width: 80px; }
+.detached-table th:nth-child(3), .detached-table th:nth-child(4), .detached-table th:nth-child(5) { width: 90px; }
+.detached-table tr[data-selected="true"] { background: rgba(var(--accent-rgb), 0.12); }
+.detached-table tr[data-previewed="true"] td:first-child { box-shadow: inset 3px 0 var(--accent); }
+.detached-path { display: block; color: var(--text-secondary); font-size: 0.9em; }
+@media (max-width: 620px) {
+  .detached-table { min-width: 580px; }
+  .detached-controls button { flex: 1 1 auto; }
+}

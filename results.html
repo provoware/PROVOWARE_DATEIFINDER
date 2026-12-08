@@ -12,11 +12,23 @@
     <main class="panel detached-results-panel" aria-labelledby="detached-title">
       <header class="panel-heading">
         <h2 id="detached-title">Trefferfenster</h2>
+        <span id="detached-count">–</span>
       </header>
-      <section class="detached-results-status" role="status">
-        <strong>Noch nicht verbunden</strong>
-        <p>Die Trefferverbindung zum Hauptfenster ist in diesem Entwicklungsstand noch nicht freigeschaltet. Es werden keine Dateien geöffnet oder verändert.</p>
-      </section>
+      <nav class="detached-controls" aria-label="Trefferseiten">
+        <button id="detached-prev" type="button" disabled>‹ Zurück</button>
+        <span id="detached-range">Keine Seite</span>
+        <button id="detached-next" type="button" disabled>Weiter ›</button>
+        <button id="detached-refresh" type="button">↻ Aktualisieren</button>
+      </nav>
+      <p class="detached-results-status" id="detached-status" role="status">Noch nicht verbunden</p>
+      <div class="detached-table-scroll" tabindex="0" role="region" aria-label="Gefundene Dateien">
+        <table class="detached-table">
+          <thead><tr><th scope="col">Auswahl</th><th scope="col">Datei / Pfad</th><th scope="col">Typ</th><th scope="col">Größe</th><th scope="col">Geändert</th></tr></thead>
+          <tbody id="detached-rows"></tbody>
+        </table>
+      </div>
+      <footer class="detached-footer">Nur Ansicht · Änderungen erfolgen im Hauptfenster.</footer>
     </main>
+    <script type="module" src="/src/result-window-view.ts"></script>
   </body>
 </html>

@@ -286,7 +286,10 @@ test("detached window shell has fixed identity and read-only IPC permission", as
   assert.match(rust, /tauri::WebviewUrl::App\("results\.html"\.into\(\)\)/u);
   assert.match(vite, /results: "results\.html"/u);
   assert.match(page, /Noch nicht verbunden/u);
-  assert.doesNotMatch(page, /<script\b/u);
+  assert.match(page, /<script type="module" src="\/src\/result-window-view\.ts"><\/script>/u);
+  const view = await readFile("src/result-window-view.ts", "utf8");
+  assert.match(view, /invoke\("request_results_page", \{ offset \}\)/u);
+  assert.doesNotMatch(view, /innerHTML|insertAdjacentHTML|pathKey|fileIdentity/u);
   assert.deepEqual(JSON.parse(tauriConfig).app.security.capabilities.sort(), ["desktop-main", "desktop-results", "mobile-main"]);
   const secondary = JSON.parse(await readFile("src-tauri/capabilities/results.json", "utf8"));
   assert.deepEqual(secondary.windows, ["results"]);
