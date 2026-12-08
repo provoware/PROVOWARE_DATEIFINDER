@@ -28,7 +28,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up exact Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.23.2'
           cache: npm
@@ -41,7 +41,10 @@ jobs:
         run: node --test tests/start-contracts.mjs
 
       - name: Finding statistics aggregation contracts
-        run: node --experimental-strip-types --test tests/date-format.test.mjs tests/findings-insights.test.mjs tests/preferences.test.mjs
+        run: node --experimental-strip-types --test tests/date-format.test.mjs tests/export-lines.test.mjs tests/findings-insights.test.mjs tests/preferences.test.mjs
+
+      - name: File action name validation contracts
+        run: node --experimental-strip-types --test tests/file-action-names.test.mjs
 
       - name: TypeScript gate
         run: npm run typecheck
@@ -61,7 +64,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up exact Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.23.2'
 

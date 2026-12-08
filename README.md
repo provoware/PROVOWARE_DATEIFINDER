@@ -288,7 +288,6 @@ Das Rust-Plugin `tauri-plugin-opener` wurde mit [PR #91](https://github.com/prov
 
 > 🟠 **Kein Stable-Release:** reale Kubuntu-Endprüfung, Lizenzentscheidung und finale Nutzer-Endabnahme bleiben ausdrücklich offen. Der Nutzer nimmt erst den vollständig geprüften, eingefrorenen Abschlussstand ab. CI-Nachweise gelten nur für den jeweils benannten Commit; Dokumentations-Commit benötigt eigenen Push-Quality-Nachweis.
 
-
 <!-- QA_BUNDLE_DRAFT_93_20261110 -->
 ### 🟠 Konsolidierter QA- und Starter-Sicherheitsentwurf #93 · 10.11.2026
 
