@@ -29,7 +29,7 @@ test("TXT export distinguishes literal backslashes from encoded controls", () =>
 
 async function installSearchAdapter(
   page: import("@playwright/test").Page,
-  options: { listenerFailure?: boolean; itemCount?: number; limitReached?: boolean; reportedResultCount?: number; kinds?: string[]; sizes?: number[]; modifiedTimes?: (number | null)[]; createdTimes?: (number | null)[]; ownerUids?: (number | null)[]; folders?: string[]; names?: string[]; extensions?: string[]; previewContent?: string; imageModes?: ("valid" | "broken" | "denied")[]; delayFirstImage?: boolean; actionDelayMs?: number; linuxTrash?: "success" | "cancel" | "unsupported"; resources?: boolean } = {},
+  options: { listenerFailure?: boolean; itemCount?: number; limitReached?: boolean; reportedResultCount?: number; kinds?: string[]; sizes?: number[]; modifiedTimes?: (number | null)[]; createdTimes?: (number | null)[]; ownerUids?: (number | null)[]; folders?: string[]; names?: string[]; extensions?: string[]; previewContent?: string; imageModes?: ("valid" | "broken" | "denied")[]; delayFirstImage?: boolean; actionDelayMs?: number; linuxTrash?: "success" | "cancel" | "unsupported"; resources?: boolean; resize?: boolean } = {},
 ) {
   await page.addInitScript((testOptions) => {
     const {
@@ -51,10 +51,12 @@ async function installSearchAdapter(
       actionDelayMs = 0,
       linuxTrash,
       resources = false,
+      resize = false,
     } = testOptions;
     const runtime = window as typeof window & {
       __lastSearchRequest?: unknown;
       __resourceCalls?: number;
+      __resizeDirections?: string[];
       __resourceVisible?: boolean;
       __previewRequests?: number;
       __imageRequests?: string[];
@@ -72,7 +74,7 @@ async function installSearchAdapter(
     window.__DATEIFINDER_TEST_ADAPTER__ = {
       async getPlatformCapabilities() {
         return {
-          platform: linuxTrash || resources ? "linux" : "browser-test",
+          platform: linuxTrash || resources || resize ? "linux" : "browser-test",
           canPickFolder: true,
           canOpenFile: false,
           canRevealFile: false,
@@ -80,6 +82,11 @@ async function installSearchAdapter(
           supportsPickedFiles: false,
         };
       },
+      ...(resize ? {
+        async startResizeDragging(direction: string) {
+          (runtime.__resizeDirections ??= []).push(direction);
+        },
+      } : {}),
       ...(resources ? {
         async processResources() {
           runtime.__resourceCalls = (runtime.__resourceCalls ?? 0) + 1;
@@ -968,4 +975,31 @@ test("resource monitor shows real units and stops sampling when the window is no
     (window as typeof window & { __resourceVisible?: boolean }).__resourceVisible = true;
   });
   await expect.poll(() => page.evaluate(() => (window as typeof window & { __resourceCalls?: number }).__resourceCalls)).toBeGreaterThan(calls ?? 0);
+});
+
+
+test("all eight window edges delegate a primary pointer gesture exactly once", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installSearchAdapter(page, { resize: true });
+  await page.goto("/");
+  const directions = ["North", "South", "East", "West", "NorthEast", "NorthWest", "SouthEast", "SouthWest"];
+  const calls = () => page.evaluate(() => (window as typeof window & { __resizeDirections?: string[] }).__resizeDirections ?? []);
+  for (const direction of directions) {
+    const handle = page.locator('[data-resize-direction="' + direction + '"]');
+    await expect(handle).toBeVisible();
+    await handle.dispatchEvent("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", bubbles: true });
+  }
+  await expect.poll(calls).toEqual(directions);
+  const handle = page.locator('[data-resize-direction="North"]');
+  await handle.dispatchEvent("pointerdown", { isPrimary: true, button: 2, pointerType: "mouse", bubbles: true });
+  await handle.dispatchEvent("pointerdown", { isPrimary: true, button: 0, pointerType: "touch", bubbles: true });
+  await page.locator("#settings-button").click();
+  await handle.dispatchEvent("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", bubbles: true });
+  expect(await calls()).toEqual(directions);
+});
+
+test("browser without a desktop resize adapter has no active window handles", async ({ page }) => {
+  await installSearchAdapter(page);
+  await page.goto("/");
+  await expect(page.locator("#window-resize-handles")).toBeHidden();
 });

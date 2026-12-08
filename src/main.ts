@@ -13,6 +13,7 @@ import { formatExportLine } from "./export-lines";
 import { toggleAllResults } from "./result-selection";
 import { compareResults, folderCounts, isFolderCountSort, type SortMode } from "./result-sort";
 import { startResourceMonitor, type ResourceSample } from "./resource-monitor";
+import { installWindowResize, type ResizeDirection } from "./window-resize";
 
 type Theme = "cyan" | "purple" | "green" | "orange";
 type MatchMode = "all" | "any";
@@ -249,6 +250,7 @@ interface BrowserTestAdapter {
   getPlatformCapabilities(): Promise<PlatformCapabilities>;
   processResources(): Promise<ResourceSample>;
   resourceWindowVisible(): Promise<boolean>;
+  startResizeDragging(direction: ResizeDirection): Promise<void>;
   pickDirectory(): Promise<PickedRoot | null>;
   startSearch(request: SearchRequest): Promise<void>;
   cancelSearch(sessionId: string): Promise<void>;
@@ -1446,6 +1448,17 @@ async function initialize(): Promise<void> {
       async () => browserTestAdapter?.resourceWindowVisible?.() ?? true,
     );
     window.addEventListener("pagehide", stopMonitor, { once: true });
+  }
+
+  if (["linux", "windows", "macos"].includes(state.platform.platform.toLowerCase())
+      && (!browserTestAdapter || browserTestAdapter.startResizeDragging)) {
+    const stopResize = installWindowResize(
+      byId<HTMLElement>("window-resize-handles"),
+      (direction) => browserTestAdapter?.startResizeDragging?.(direction)
+        ?? getCurrentWindow().startResizeDragging(direction),
+      (error) => setStatus("Fenstergröße nicht geändert", safeMessage(error), "warning"),
+    );
+    window.addEventListener("pagehide", stopResize, { once: true });
   }
 
   const storedTheme = await loadTheme().catch(() => null);

@@ -1586,3 +1586,27 @@ body[data-theme="orange"] {
   .resource-monitor summary { max-width: 100%; }
   #resource-detail { left: 0; right: auto; }
 }
+
+
+/* Transparent outer-edge handles preserve the reference layout. The OS owns
+   the resize gesture; no synthetic coordinate arithmetic or repeated IPC. */
+.window-resize-handle {
+  position: fixed;
+  z-index: 40;
+  touch-action: none;
+  user-select: none;
+  background: transparent;
+}
+.resize-north, .resize-south { left: 12px; right: 12px; height: 5px; cursor: ns-resize; }
+.resize-north { top: 0; }
+.resize-south { bottom: 0; }
+.resize-east, .resize-west { top: 12px; bottom: 12px; width: 5px; cursor: ew-resize; }
+.resize-east { right: 0; }
+.resize-west { left: 0; }
+.resize-northeast, .resize-northwest, .resize-southeast, .resize-southwest {
+  width: 12px; height: 12px;
+}
+.resize-northeast { top: 0; right: 0; cursor: nesw-resize; }
+.resize-northwest { top: 0; left: 0; cursor: nwse-resize; }
+.resize-southeast { bottom: 0; right: 0; cursor: nwse-resize; }
+.resize-southwest { bottom: 0; left: 0; cursor: nesw-resize; }
