@@ -249,6 +249,7 @@ interface SearchListeners {
 }
 
 interface BrowserTestAdapter {
+  openResultsWindow(): Promise<void>;
   getPlatformCapabilities(): Promise<PlatformCapabilities>;
   processResources(): Promise<ResourceSample>;
   resourceWindowVisible(): Promise<boolean>;
@@ -484,6 +485,7 @@ const ui = {
   fileActionCancel: byId<HTMLButtonElement>("file-action-cancel"),
   fileActionRecover: byId<HTMLButtonElement>("file-action-recover"),
   insightsToggle: byId<HTMLButtonElement>("insights-toggle"),
+  openResultsWindow: byId<HTMLButtonElement>("open-results-window"),
   insightsPanel: byId<HTMLElement>("insights-panel"),
   insightsMode: byId<HTMLSelectElement>("insights-mode"),
   insightsTotal: byId<HTMLElement>("insights-total"),
@@ -1022,7 +1024,37 @@ function renderVisibleResultRows(): void {
   }
 }
 
+let openingResultsWindow = false;
+
+function canOpenResultsWindow(): boolean {
+  return ["linux", "windows", "macos"].includes(state.platform.platform.toLowerCase())
+    && (!browserTestAdapter || Boolean(browserTestAdapter.openResultsWindow))
+    && state.results.length > 0;
+}
+
+function renderResultsWindowButton(): void {
+  const available = canOpenResultsWindow();
+  ui.openResultsWindow.hidden = !available;
+  ui.openResultsWindow.disabled = !available || openingResultsWindow;
+}
+
+async function openDetachedResults(): Promise<void> {
+  if (!canOpenResultsWindow() || openingResultsWindow) return;
+  openingResultsWindow = true;
+  renderResultsWindowButton();
+  try {
+    if (browserTestAdapter?.openResultsWindow) await browserTestAdapter.openResultsWindow();
+    else await invoke("open_results_window");
+  } catch (error) {
+    setStatus("Trefferfenster nicht geöffnet", safeMessage(error), "warning");
+  } finally {
+    openingResultsWindow = false;
+    renderResultsWindowButton();
+  }
+}
+
 function renderResults(): void {
+  renderResultsWindowButton();
   // Synchronous selection/sort/action changes are published at render.
   resultWindowState.invalidate();
   const limitSuffix = state.limitReached ? " · begrenzt" : "";
@@ -1675,6 +1707,7 @@ async function initialize(): Promise<void> {
     ui.results.scrollTop = 0;
     renderResults();
   });
+  ui.openResultsWindow.addEventListener("click", () => { void openDetachedResults(); });
   ui.insightsToggle.addEventListener("click", () => {
     insightsOpen = !insightsOpen;
     renderInsights();
