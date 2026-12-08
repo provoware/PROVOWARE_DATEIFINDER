@@ -587,7 +587,8 @@ function renderPresets(selectedName?: string): void {
   ui.presetDelete.disabled = !ui.presetSelect.value;
   ui.presetExport.disabled = searchPresets.length === 0;
   ui.presetSave.disabled = state.searching;
-  ui.presetsQuick.hidden = searchPresets.length === 0;
+  // Keep the reference empty layout; show quick access once a root is approved.
+  ui.presetsQuick.hidden = !state.sourcePathKey && searchPresets.length === 0;
 }
 
 async function persistPresets(): Promise<void> {
@@ -1064,6 +1065,8 @@ function scheduleVirtualRender(): void {
 }
 
 function render(): void {
+  ui.presetsQuick.hidden = !state.sourcePathKey && searchPresets.length === 0;
+  ui.presetsQuick.disabled = state.searching || state.fileActionBusy;
   document.body.dataset.theme = state.theme;
   ui.theme.value = state.theme;
   ui.sourceLabel.textContent = state.sourceLabel;
@@ -1665,7 +1668,10 @@ async function initialize(): Promise<void> {
   const showSettings = () => ui.settingsDialog.showModal();
   byId<HTMLButtonElement>("settings-button").addEventListener("click", showSettings);
   byId<HTMLButtonElement>("nav-settings").addEventListener("click", showSettings);
-  ui.presetsQuick.addEventListener("click", showSavedPresets);
+  ui.presetsQuick.addEventListener("click", () => {
+    if (!ui.settingsDialog.open) ui.settingsDialog.showModal();
+    document.querySelector<HTMLButtonElement>("[data-builtin-preset]")?.focus();
+  });
   document.querySelectorAll<HTMLButtonElement>("[data-builtin-preset]").forEach((button) => {
     button.addEventListener("click", () => {
       const key = button.dataset.builtinPreset;

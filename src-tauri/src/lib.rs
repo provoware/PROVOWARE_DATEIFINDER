@@ -274,7 +274,9 @@ fn validate_file_types(types: &[String]) -> Result<HashSet<String>, String> {
 
 fn classify(extension: &str) -> &'static str {
     match extension.to_ascii_lowercase().as_str() {
-        "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "svg" => "image",
+        "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "svg" | "heic"
+        | "heif" | "avif" | "dng" | "cr2" | "cr3" | "nef" | "nrw" | "arw" | "raf" | "orf"
+        | "rw2" | "pef" | "srw" => "image",
         "mp3" | "wav" | "flac" | "ogg" | "m4a" | "aac" => "audio",
         "pdf" | "doc" | "docx" | "odt" | "xls" | "xlsx" | "ods" | "ppt" | "pptx" => "document",
         _ => "text",
@@ -1629,6 +1631,9 @@ mod tests {
         assert!(matches(BuiltinPreset::Pdf, "rechnung.PDF", "PDF"));
         assert!(!matches(BuiltinPreset::Pdf, "pdf-notes.txt", "txt"));
         assert!(matches(BuiltinPreset::CameraPhotos, "IMG_001.JPG", "JPG"));
+        assert!(matches(BuiltinPreset::CameraPhotos, "IMG_001.HEIC", "HEIC"));
+        assert!(matches(BuiltinPreset::CameraPhotos, "DCIM/capture.CR3", "CR3"));
+        assert!(matches(BuiltinPreset::AllImages, "raw.NEF", "NEF"));
         assert!(matches(BuiltinPreset::CameraPhotos, "DSCN1234.jpg", "jpg"));
         assert!(matches(BuiltinPreset::CameraPhotos, "Pictures/holiday.png", "png"));
         assert!(matches(BuiltinPreset::CameraPhotos, "DCIM/100MEDIA/a.jpg", "jpg"));

@@ -868,7 +868,9 @@ test("built-in PDF search requires approved root and leaves ordinary query intac
   await expect(page.locator("#status-title")).toHaveText("Suchort fehlt");
   expect(await page.evaluate(() => (window as typeof window & { __lastSearchRequest?: unknown }).__lastSearchRequest)).toBeUndefined();
   await page.locator("#choose-source-nav").click();
-  await page.locator("#settings-button").click();
+  await expect(page.locator("#presets-quick")).toBeVisible();
+  await page.locator("#presets-quick").click();
+  await expect(page.locator('[data-builtin-preset="camera-photos"]')).toBeFocused();
   await page.locator('[data-builtin-preset="pdf"]').click();
   await expect(page.locator("#status-title")).toHaveText("1 Datei gefunden");
   const request = await page.evaluate(() => (window as typeof window & { __lastSearchRequest?: unknown }).__lastSearchRequest);
