@@ -1643,7 +1643,11 @@ mod tests {
         assert!(!matches(BuiltinPreset::Pdf, "pdf-notes.txt", "txt"));
         assert!(matches(BuiltinPreset::CameraPhotos, "IMG_001.JPG", "JPG"));
         assert!(matches(BuiltinPreset::CameraPhotos, "IMG_001.HEIC", "HEIC"));
-        assert!(matches(BuiltinPreset::CameraPhotos, "DCIM/capture.CR3", "CR3"));
+        assert!(matches(
+            BuiltinPreset::CameraPhotos,
+            "DCIM/capture.CR3",
+            "CR3"
+        ));
         assert!(matches(BuiltinPreset::AllImages, "raw.NEF", "NEF"));
         assert!(matches(BuiltinPreset::CameraPhotos, "DSCN1234.jpg", "jpg"));
         assert!(matches(
