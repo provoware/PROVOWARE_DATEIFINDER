@@ -6,7 +6,7 @@ test("detached results page displays bounded read-only rows and navigation", asy
       const total = 130;
       const end = Math.min(total, offset + 64);
       return { status: "ok", session: "test", revision: 1, offset, total,
-        nextOffset: end < total ? end : null, searching: false, limitReached: true, theme: "purple",
+        nextOffset: end < total ? end : null, searching: false, limitReached: true, theme: "purple", selectionApplied: null,
         rows: Array.from({ length: end - offset }, (_, i) => ({
           index: offset + i, name: "Datei " + (offset + i), path: "/fixture/<img src=x>",
           nameTruncated: false, pathTruncated: false, kind: "text", sizeBytes: 1024,
@@ -29,4 +29,34 @@ test("detached results page displays bounded read-only rows and navigation", asy
   await expect(page.locator("#detached-range")).toHaveText("65–128");
   await page.setViewportSize({ width: 480, height: 320 });
   await expect(page.getByRole("button", { name: "Aktualisieren" })).toBeVisible();
+});
+
+
+test("detached selection is versioned, acknowledged, and rejects stale coordinates", async ({ page }) => {
+  await page.addInitScript(() => {
+    let revision = 1;
+    let selected = false;
+    Object.assign(window, { __DATEIFINDER_RESULTS_TEST_REQUEST__: async (_offset: number, selection?: { session: string; revision: number; index: number; selected: boolean }) => {
+      let selectionApplied: boolean | null = null;
+      if (selection) {
+        selectionApplied = selection.session === "test" && selection.revision === revision && selection.index === 0;
+        if (selectionApplied) { selected = selection.selected; revision++; }
+      }
+      return { status: "ok", session: "test", revision, offset: 0, total: 1, nextOffset: null,
+        searching: false, limitReached: false, theme: "cyan", selectionApplied,
+        rows: [{ index: 0, name: "Datei", path: "/fixture/datei", nameTruncated: false,
+          pathTruncated: false, kind: "text", sizeBytes: 1, modifiedAt: null, selected, previewed: selected }] };
+    }, __advanceResultsRevision__: () => { revision++; } });
+  });
+  await page.goto("/results.html");
+  const checkbox = page.getByRole("checkbox", { name: "Auswählen: Datei" });
+  await expect(checkbox).not.toBeChecked();
+  await checkbox.click();
+  await expect(checkbox).toBeChecked();
+  await page.evaluate(() => (window as unknown as { __advanceResultsRevision__: () => void }).__advanceResultsRevision__());
+  await checkbox.click();
+  await expect(page.getByRole("status")).toContainText("Auswahl nicht übernommen");
+  await expect(checkbox).toBeChecked();
+  await checkbox.click();
+  await expect(checkbox).not.toBeChecked();
 });

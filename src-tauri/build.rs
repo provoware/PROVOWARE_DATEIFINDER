@@ -22,6 +22,7 @@ fn main() {
             "cancel_file_action",
             "open_results_window",
             "request_results_page",
+            "request_results_selection",
             "respond_results_page",
         ]),
     ))

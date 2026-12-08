@@ -2,13 +2,19 @@ import { invoke } from "@tauri-apps/api/core";
 import { formatResultRowDate } from "./date-format";
 import { RESULT_WINDOW_PAGE_SIZE, RESULT_WINDOW_MAX_RESULTS, type ResultWindowPage } from "./result-window-page";
 
-type Page = Extract<ResultWindowPage, { status: "ok" }> & { theme: "cyan" | "purple" | "green" | "orange" };
-type Request = (offset: number) => Promise<unknown>;
+import type { ResultWindowSelection } from "./result-window-selection";
+
+type Page = Extract<ResultWindowPage, { status: "ok" }> & {
+  theme: "cyan" | "purple" | "green" | "orange"; selectionApplied: boolean | null;
+};
+type Request = (offset: number, selection?: ResultWindowSelection) => Promise<unknown>;
 declare global {
   interface Window { __DATEIFINDER_RESULTS_TEST_REQUEST__?: Request }
 }
 const request: Request = (import.meta.env.MODE === "test" && window.__DATEIFINDER_RESULTS_TEST_REQUEST__)
-  || ((offset) => invoke("request_results_page", { offset }));
+  || ((offset, selection) => selection
+    ? invoke("request_results_selection", { offset, selection })
+    : invoke("request_results_page", { offset }));
 function byId<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
   if (!node) throw new Error("Missing results element: " + id);
@@ -29,6 +35,7 @@ function validPage(value: unknown): value is Page {
     || !Array.isArray(p.rows) || p.rows.length !== Math.min(RESULT_WINDOW_PAGE_SIZE, p.total - p.offset)
     || p.nextOffset !== (p.offset + p.rows.length < p.total ? p.offset + p.rows.length : null)
     || typeof p.searching !== "boolean" || typeof p.limitReached !== "boolean"
+    || (p.selectionApplied !== null && typeof p.selectionApplied !== "boolean")
     || !["cyan", "purple", "green", "orange"].includes(p.theme)) return false;
   return p.rows.every((row, i) => row && row.index === p.offset + i
     && typeof row.name === "string" && row.name.length <= 256
@@ -60,6 +67,7 @@ function controls(): void {
   ui.prev.disabled = busy || !current || current.offset === 0;
   ui.next.disabled = busy || !current || current.nextOffset === null;
   ui.refresh.disabled = busy;
+  for (const checkbox of ui.rows.querySelectorAll<HTMLInputElement>("input[type=checkbox]")) checkbox.disabled = busy;
 }
 function render(page: Page): void {
   const previous = current;
@@ -68,7 +76,11 @@ function render(page: Page): void {
   ui.count.textContent = number.format(page.total) + " Treffer";
   ui.range.textContent = page.rows.length ? number.format(page.offset + 1) + "–" + number.format(page.offset + page.rows.length) : "Keine Treffer";
   ui.status.dataset.error = "false";
-  ui.status.textContent = page.searching ? "Suche läuft · Teilergebnisse" : page.limitReached ? "Treffergrenze erreicht · Liste unvollständig" : "Verbunden · Nur Ansicht";
+  ui.status.textContent = page.searching ? "Suche läuft · Teilergebnisse" : page.limitReached ? "Treffergrenze erreicht · Liste unvollständig" : "Verbunden · Auswahl synchronisiert";
+  if (page.selectionApplied === false) {
+    ui.status.dataset.error = "true";
+    ui.status.textContent = "Auswahl nicht übernommen · Trefferliste wurde geändert oder ist beschäftigt. Bitte erneut wählen.";
+  }
   if (previous?.session === page.session && previous.revision === page.revision && previous.offset === page.offset && previous.theme === page.theme) return;
   const fragment = document.createDocumentFragment();
   for (const row of page.rows) {
@@ -80,7 +92,18 @@ function render(page: Page): void {
     path.className = "detached-path";
     path.textContent = row.path + (row.pathTruncated ? "…" : "");
     file.append(path);
-    tr.append(cell(row.selected ? "✓ Gewählt" : "–"), file, cell(kindLabel[row.kind]), cell(bytes(row.sizeBytes)), cell(formatResultRowDate(row.modifiedAt)));
+    const choice = document.createElement("input");
+    choice.type = "checkbox";
+    choice.checked = row.selected;
+    choice.setAttribute("aria-label", "Auswählen: " + row.name);
+    choice.addEventListener("click", (event) => {
+      event.preventDefault();
+      if (busy || stopped || current?.session !== page.session || current.revision !== page.revision) return;
+      void refresh(page.offset, { session: page.session, revision: page.revision, index: row.index, selected: !row.selected });
+    });
+    const selectionCell = cell("");
+    selectionCell.append(choice);
+    tr.append(selectionCell, file, cell(kindLabel[row.kind]), cell(bytes(row.sizeBytes)), cell(formatResultRowDate(row.modifiedAt)));
     fragment.append(tr);
   }
   ui.rows.replaceChildren(fragment);
@@ -89,13 +112,13 @@ function schedule(): void {
   window.clearTimeout(timer);
   if (!stopped && !document.hidden) timer = window.setTimeout(() => { void refresh(current?.offset ?? 0); }, current?.searching ? 1000 : 2500);
 }
-async function refresh(offset: number): Promise<void> {
+async function refresh(offset: number, selection?: ResultWindowSelection): Promise<void> {
   if (busy || stopped || document.hidden) return;
   window.clearTimeout(timer);
   busy = true;
   controls();
   try {
-    let result = await request(offset);
+    let result = await request(offset, selection);
     if (!validPage(result)) throw new Error("Ungültige Trefferantwort");
     if (current && result.session !== current.session && result.offset !== 0) {
       result = await request(0);

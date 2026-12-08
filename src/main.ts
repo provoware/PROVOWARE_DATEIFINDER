@@ -16,6 +16,7 @@ import { startResourceMonitor, type ResourceSample } from "./resource-monitor";
 import { installWindowResize, type ResizeDirection } from "./window-resize";
 import { installPreviewSplitter } from "./preview-splitter";
 import { createResultWindowState } from "./result-window-state";
+import { resolveResultWindowSelection } from "./result-window-selection";
 
 type Theme = "cyan" | "purple" | "green" | "orange";
 type MatchMode = "all" | "any";
@@ -1513,14 +1514,27 @@ async function initialize(): Promise<void> {
 
   if (!browserTestAdapter && ["linux", "windows", "macos"].includes(state.platform.platform.toLowerCase())) {
     try {
-      const unlistenResults = await listen<{ requestId: number; offset: number }>("results-page-request", ({ payload }) => {
+      const unlistenResults = await listen<{ requestId: number; offset: number; selection: unknown }>("results-page-request", ({ payload }) => {
         if (!Number.isSafeInteger(payload.requestId) || !Number.isSafeInteger(payload.offset)
             || payload.offset < 0 || payload.offset > 20_000) return;
+        let selectionApplied: boolean | null = null;
+        if (payload.selection != null) {
+          const selection = state.fileActionBusy ? null : resolveResultWindowSelection(
+            resultWindowState.describe(), state.results, payload.offset, payload.selection,
+          );
+          selectionApplied = selection !== null;
+          if (selection) {
+            if (selection.selected) state.selectedIds.add(selection.id);
+            else state.selectedIds.delete(selection.id);
+            state.previewId = selection.id;
+            renderResults();
+          }
+        }
         const description = resultWindowState.describe();
         const offset = Math.min(payload.offset, Math.max(0, Math.floor((description.total - 1) / 64) * 64));
         const page = resultWindowState.readPage({ ...description, offset });
         if (page.status === "ok") {
-          void invoke("respond_results_page", { requestId: payload.requestId, page: { ...page, theme: state.theme } })
+          void invoke("respond_results_page", { requestId: payload.requestId, page: { ...page, theme: state.theme, selectionApplied } })
             .catch(() => undefined); // A closed/expired secondary window is normal.
         }
       }, { target: { kind: "WebviewWindow", label: "main" } });
