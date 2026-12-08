@@ -21,6 +21,8 @@ struct Record {
     source_identity: String,
     created_unix_seconds: u64,
     status: &'static str,
+    candidate_path_hex: Option<String>,
+    candidate_identity: Option<String>,
 }
 
 pub(crate) struct TrashJournal {
@@ -87,6 +89,8 @@ impl TrashJournal {
                 .unwrap_or_default()
                 .as_secs(),
             status: "pending",
+            candidate_path_hex: None,
+            candidate_identity: None,
         };
         let journal = Self {
             directory,
@@ -112,9 +116,19 @@ impl TrashJournal {
         File::open(&self.directory)?.sync_all()
     }
 
-    pub(crate) fn finish(mut self, succeeded: bool) -> Result<(), String> {
+    pub(crate) fn finish(
+        mut self,
+        succeeded: bool,
+        candidate: Option<crate::trash_lookup::Candidate>,
+    ) -> Result<(), String> {
         self.record.status = if succeeded {
-            "trashed_unresolved"
+            if let Some(candidate) = candidate {
+                self.record.candidate_path_hex = Some(path_hex(&candidate.path));
+                self.record.candidate_identity = Some(candidate.identity);
+                "trashed_candidate"
+            } else {
+                "trashed_unresolved"
+            }
         } else {
             "needs_review"
         };
@@ -154,7 +168,7 @@ mod tests {
             .ends_with("61ff"));
         assert_eq!(fs::metadata(&record_path).unwrap().mode() & 0o077, 0);
         assert!(TrashJournal::prepare(root, "action-1", root, &path, "identity").is_err());
-        journal.finish(true).unwrap();
+        journal.finish(true, None).unwrap();
         let after: serde_json::Value =
             serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
         assert_eq!(after["status"], "trashed_unresolved");
@@ -168,7 +182,7 @@ mod tests {
         let path = root.join("source");
         let journal = TrashJournal::prepare(root, "action-2", root, &path, "id").unwrap();
         let record_path = journal.record_path.clone();
-        journal.finish(false).unwrap();
+        journal.finish(false, None).unwrap();
         let after: serde_json::Value =
             serde_json::from_slice(&fs::read(record_path).unwrap()).unwrap();
         assert_eq!(after["status"], "needs_review");

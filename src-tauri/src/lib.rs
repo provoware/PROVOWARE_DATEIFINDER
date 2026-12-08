@@ -9,6 +9,8 @@ mod quick_notes;
 mod system_trash;
 #[cfg(target_os = "linux")]
 mod trash_journal;
+#[cfg(target_os = "linux")]
+mod trash_lookup;
 use file_actions::{
     perform_file_action, valid_name, valid_session_id, ActionKind, ActionOptions, MAX_ACTION_FILES,
 };
@@ -1167,8 +1169,16 @@ async fn trash_preview_file(
         let journal = trash_journal::TrashJournal::prepare(
             &data_dir, &guard.id, &root, &path, &expected,
         )?;
+        let held = trash_lookup::hold_source(&path, &expected);
         let result = system_trash::trash_one(&root, &path, &expected, &flag);
-        let journal_result = journal.finish(result.is_ok());
+        let candidate = if result.is_ok() && !flag.load(Ordering::Acquire) {
+            held.as_ref().and_then(|file| {
+                trash_lookup::locate(&gio::glib::user_data_dir().join("Trash"), &path, file)
+            })
+        } else {
+            None
+        };
+        let journal_result = journal.finish(result.is_ok(), candidate);
         let _guard = guard;
         match (result, journal_result) {
             (Ok(()), Ok(())) => Ok(()),
