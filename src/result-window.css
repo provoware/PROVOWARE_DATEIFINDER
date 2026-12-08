@@ -1,0 +1,20 @@
+/* Reuse the main theme and panel tokens, without copying theme definitions. */
+.detached-results {
+  padding: 8px;
+  min-height: 100vh;
+  overflow: auto;
+}
+.detached-results-panel {
+  min-height: calc(100vh - 16px);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.detached-results-status {
+  align-self: center;
+  justify-self: center;
+  max-width: 40rem;
+  padding: 20px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.detached-results-status p { color: var(--text-secondary); }

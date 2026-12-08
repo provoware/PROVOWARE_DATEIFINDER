@@ -41,6 +41,7 @@
     "allow-export-search-presets",
     "allow-execute-file-action",
     "allow-recover-trashed-copy",
-    "allow-cancel-file-action"
+    "allow-cancel-file-action",
+    "allow-open-results-window"
   ]
 }
