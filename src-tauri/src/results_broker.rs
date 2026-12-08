@@ -52,12 +52,28 @@ fn valid_page(page: &Value) -> bool {
         return false;
     };
     let allowed = [
-        "status", "session", "revision", "offset", "total", "nextOffset", "searching",
-        "limitReached", "rows", "theme",
+        "status",
+        "session",
+        "revision",
+        "offset",
+        "total",
+        "nextOffset",
+        "searching",
+        "limitReached",
+        "rows",
+        "theme",
     ];
     let row_keys = [
-        "index", "name", "path", "nameTruncated", "pathTruncated", "kind", "sizeBytes",
-        "modifiedAt", "selected", "previewed",
+        "index",
+        "name",
+        "path",
+        "nameTruncated",
+        "pathTruncated",
+        "kind",
+        "sizeBytes",
+        "modifiedAt",
+        "selected",
+        "previewed",
     ];
     let Some(rows) = object.get("rows").and_then(Value::as_array) else {
         return false;
@@ -65,20 +81,39 @@ fn valid_page(page: &Value) -> bool {
     object.get("status").and_then(Value::as_str) == Some("ok")
         && object.len() == allowed.len()
         && object.keys().all(|key| allowed.contains(&key.as_str()))
-        && object.get("session").and_then(Value::as_str).is_some_and(|s| !s.is_empty() && s.len() <= 128)
-        && object.get("revision").and_then(Value::as_u64).is_some_and(|n| n <= 9_007_199_254_740_991)
-        && object.get("offset").and_then(Value::as_u64).is_some_and(|n| n <= 20_000)
-        && object.get("total").and_then(Value::as_u64).is_some_and(|n| n <= 20_000)
-        && object.get("nextOffset").is_some_and(|v| v.is_null() || v.as_u64().is_some_and(|n| n <= 20_000))
+        && object
+            .get("session")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty() && s.len() <= 128)
+        && object
+            .get("revision")
+            .and_then(Value::as_u64)
+            .is_some_and(|n| n <= 9_007_199_254_740_991)
+        && object
+            .get("offset")
+            .and_then(Value::as_u64)
+            .is_some_and(|n| n <= 20_000)
+        && object
+            .get("total")
+            .and_then(Value::as_u64)
+            .is_some_and(|n| n <= 20_000)
+        && object
+            .get("nextOffset")
+            .is_some_and(|v| v.is_null() || v.as_u64().is_some_and(|n| n <= 20_000))
         && object.get("searching").is_some_and(Value::is_boolean)
         && object.get("limitReached").is_some_and(Value::is_boolean)
-        && object.get("theme").and_then(Value::as_str).is_some_and(|s| ["cyan", "purple", "green", "orange"].contains(&s))
+        && object
+            .get("theme")
+            .and_then(Value::as_str)
+            .is_some_and(|s| ["cyan", "purple", "green", "orange"].contains(&s))
         && rows.len() <= 64
-        && rows.iter().all(|row| row.as_object().is_some_and(|r| {
-            r.len() == row_keys.len()
-                && r.keys().all(|key| row_keys.contains(&key.as_str()))
-                && r.values().all(|v| !v.is_array() && !v.is_object())
-        }))
+        && rows.iter().all(|row| {
+            row.as_object().is_some_and(|r| {
+                r.len() == row_keys.len()
+                    && r.keys().all(|key| row_keys.contains(&key.as_str()))
+                    && r.values().all(|v| !v.is_array() && !v.is_object())
+            })
+        })
         && serde_json::to_vec(page).is_ok_and(|bytes| bytes.len() <= MAX_PAGE_BYTES)
 }
 

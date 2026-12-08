@@ -5,9 +5,9 @@ mod image_preview;
 #[cfg(target_os = "linux")]
 mod preview_cache;
 mod quick_notes;
-mod results_broker;
 #[cfg(target_os = "linux")]
 mod resources;
+mod results_broker;
 #[cfg(target_os = "linux")]
 mod system_trash;
 #[cfg(target_os = "linux")]
@@ -1717,7 +1717,10 @@ async fn request_results_page(
     if let Err(error) = app.emit_to(
         tauri::EventTarget::webview_window("main"),
         "results-page-request",
-        ResultsPageRequest { request_id: id, offset },
+        ResultsPageRequest {
+            request_id: id,
+            offset,
+        },
     ) {
         app.state::<results_broker::ResultsBroker>().clear(id);
         return Err(error.to_string());
