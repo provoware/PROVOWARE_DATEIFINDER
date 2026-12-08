@@ -53,7 +53,15 @@ jobs:
             ${{ runner.os }}-cargo-
 
       - name: Install Linux Tauri dependencies
+        timeout-minutes: 10
         run: |
+          set -euo pipefail
+          # Runner-local mirror recovery: keep Ubuntu suites, components and Signed-By.
+          if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
+            sudo sed -i -E 's#https?://[[:alnum:]-]+\.ec2\.archive\.ubuntu\.com/ubuntu/?#https://archive.ubuntu.com/ubuntu#g' /etc/apt/sources.list.d/ubuntu.sources
+          fi
+          # Also bound APT invoked later by Playwright. No signature bypass.
+          printf '%s\n' 'Acquire::http::Timeout "15";' 'Acquire::https::Timeout "15";' 'Acquire::Retries "2";' 'APT::Update::Error-Mode "any";' | sudo tee /etc/apt/apt.conf.d/99-provoware-ci-network >/dev/null
           sudo apt-get update
           sudo apt-get install -y \
             build-essential \
