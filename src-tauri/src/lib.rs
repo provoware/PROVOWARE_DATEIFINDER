@@ -1732,7 +1732,7 @@ async fn request_results_selection(
         || selection.session.len() > 128
         || selection.revision > 9_007_199_254_740_991
         || selection.index >= 20_000
-        || offset % 64 != 0
+        || !offset.is_multiple_of(64)
         || selection.index < offset
         || selection.index >= offset.saturating_add(64)
     {
