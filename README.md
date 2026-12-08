@@ -413,3 +413,6 @@ CI-Blocker 08.12.2026: 83d2fbe Quality 48174312289 PASS; Hardening 48174312294 /
 
 
 NI-20261208-02: Sicherheitsvoraussetzung vor nativem Zweitfenster umgesetzt (Draft): Tauri-AppManifest listet alle 18 registrierten App-Kommandos explizit, beide bestehenden main-Capabilities erhalten exakt diese bisherigen Rechte, keine zusätzlichen Plattform- oder Pluginrechte, kein neues Fenster. Source-Contract vergleicht Handler/Manifest/Capabilities und exaktes main-Label, keine Remote-/Webview-Ausweitung. Tauri-Dokumentation https://v2.tauri.app/security/capabilities/ bestätigt, dass App-Kommandos ohne Manifest standardmäßig fensterübergreifend verfügbar sind. Noch keine native ACL-Laufzeitprüfung; reale Ablehnung aus Zweitfenster und Hauptfenster-Regression erforderlich. REQUIRES grüne Gates der vorherigen Checkpoints; neuer isolierter Commit ungetestet, keine Freigabe.
+
+
+CI 08.12.2026: 2cf3f6e Quality 48177595727 und Hardening 48177595567 FAIL ausschließlich am rustfmt-Schritt in build.rs (Jobs 147871656803/147871655500). APT-Installation, Frontend, Golden und SCHNELL-Verträge erfolgreich; nach fmt keine Aussage über Clippy/Rust-Tests. Exakte rustfmt-Diagnose auf unveränderte Datei angewandt, keine Änderung der Befehle/ACL. Neue vollständige CI erforderlich. Gesicherte Folgepatches bleiben erhalten und müssen den Formatfix beim Übertragen übernehmen.
