@@ -1,5 +1,13 @@
 # PROVOWARE DateiFinder
 
+## Aktueller Entwicklungsstand – 09.12.2026
+- Verifizierte Basis: Main `1c81068`, Push-Quality 48351846539 vollständig PASS. PR #121 integriert; 181 nachgewiesene Tests (84 Rust-Unit, 13 Transaktion, 82 UI, 2 Golden) auf dem geprüften PR-Dateibaum.
+- Der produktive Papierkorb bleibt beim bisherigen GIO-Pfad mit Quell-/Mount-Prüfung. Das neue Transaktionslabor ist nicht in der Oberfläche aktiviert.
+- Nächste Iteration: ausschließlich lesende Wiederanlaufdiagnose mit striktem Intent-v2-Parser, Boot-/Mount-/Staging-Abgleich und sieben neuen Regressionen. CI noch ausstehend; Zustandsbeobachtungen berechtigen nicht zu Schreiboperationen.
+- Bei unvollständigen oder widersprüchlichen Journaldaten kein automatischer Wiederholungsversuch. Keine endgültige Löschung. Native Datenträger-/Kubuntu-Endabnahme und produktive Recovery bleiben offen.
+- Aktuelle Prioritäten und Fertigbedingungen: [todo.txt](todo.txt). Ältere Prüfnotizen weiter unten sind Historie.
+
+
 <!-- PROVOWARE_DREISTUFIGER_EINSTIEG_20261101 -->
 ## 🚀 Zuerst starten – 3 kurze Schritte
 
@@ -552,3 +560,9 @@ Fehlermeldungen für Dateiaktionen unterscheiden verschwundene Quellen und verwe
 - Offen: Wiederanlauf nach Prozess-/Stromausfall, eindeutige Sitzungskennung, vertrauenswürdige Verzeichnis-/Mount-Discovery, sichere Behandlung verbleibender fremder oder mehrdeutiger Zuordnungen, native Datenträgertests. Kein Schutzversprechen gegen gleichberechtigte Prozesse; Prüfung und rename sind nicht atomar gekoppelt. Keine Produktivaktivierung, RC-02.2b.2b / RC-03 bleiben P0.
 
 - RC-02.2b.2a CI-Nachtrag: HEAD ce8df52, Quality 48350242930: Rustfmt FAIL (2 Formatierungshunks im isolierten Testmodul). Alle Hunk-Blöcke exakt aus CI übernommen, keine Änderung der Semantik. Frontend/Golden PASS. Hardening zum Prüfzeitpunkt noch laufend; vollständige neue CI erforderlich.
+
+## RC-02.2b.2b.1 – read-only Wiederanlaufdiagnose (09.12.2026)
+- Intent v2 bindet Boot, Mount, Eltern- und Staging-Verzeichnis; Parser akzeptiert keine unbekannten Felder, begrenzt Recordgröße, prüft reguläre private Dateien ohne Symlink/Hardlink und prüft Bytes sowie Metadaten erneut. Original und erwartete Session kommen aus dem isolierten Aufrufer, nicht aus ungeprüften Journalpfaden. Zustandsbeobachtung von Original, Staging, abgeschlossener Publikation und Rücknahme; unterbrochene Reservierungen und widersprüchliche Marker bleiben NeedsReview. Sieben neue Regressionen (vor/nach Staging, Abbruch, falsche/zu große Intents, Symlink/Marker, falsche Session, Reservierungsabbruch, Rücknahme); keine Tests lokal behauptet, vollständige CI offen.
+- Bewusst keine Schreib-Recovery, kein Bootwechsel-Automatismus, keine Authentizitätsgarantie bei Manipulation durch gleichberechtigte Prozesse. Die Fixture-Journale v1 werden nicht automatisch migriert. Erneute Identitätsprüfung und dauerhafte Vertrauensanker sind vor Produktivanbindung erforderlich. RC-02.2b.2b.2 / RC-03 bleiben P0.
+
+- RC-02.2b.2b.1 CI-Nachtrag: HEAD 5350be0, Quality 48352834945: Rustfmt FAIL (6 Formatierungshunks im isolierten Testmodul). Alle Hunk-Blöcke exakt aus CI übernommen, keine Änderung der Semantik. Frontend/Golden PASS. Hardening zum Prüfzeitpunkt noch laufend; vollständige neue CI erforderlich. Keine Produktivfreigabe.
