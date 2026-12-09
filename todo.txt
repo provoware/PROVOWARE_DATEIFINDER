@@ -1,16 +1,17 @@
 # PROVOWARE DateiFinder – offene Punkte
 
 ## Aktueller Sicherheits-Checkpoint – 09.12.2026
-Basis: Main 8f105ed, Push-Quality 48354356256 PASS; #122 integriert (Quality 48353408362, Hardening 48353408467; 84 Unit-, 20 Transaktions-, 82 UI-, 2 Golden-Tests). Kein offener PR auf der Basis.
+Basis: Main 86448b4, Push-Quality 48357010444 PASS; #123 integriert (Quality 48355926886, Hardening 48355926786; 84 Unit-, 27 Transaktions-, 82 UI-, 2 Golden-Tests). Kein offener PR auf der Basis.
 [x] RC-02.1 – Quell-/Mount-Identität, produktiver Vorabcheck (#118).
 [x] RC-02.2a – isolierter Transaktionskern (#119).
 [x] RC-02.2b.1 – isoliertes Publikationsprotokoll (#120).
 [x] RC-02.2b.2a – isolierte Metadaten-Rücknahme (#121).
 [x] RC-02.2b.2b.1 – read-only Wiederanlaufdiagnose (#122).
-[~] RC-02.2b.2b.2a – aktive Kopier-Recovery nur vor Publikation und nach bestätigtem Staging; separat vor Staging erfasste Freigabe, nichtblockierende kooperative Sperre, persistenter Intent, private Kopie, No-Replace-Publikation, erneute Abbrüche blockieren Wiederholung. Sieben neue Tests; CI offen.
-[ ] RC-02.2b.2b.2b – dauerhafte vertrauenswürdige Session-/Reservierungsidentität über Prozessneustart, gezielte Auflösung unterbrochener Kopier-Recovery ohne Überschreiben, Recovery nach Publikation/Rücknahme, Metadatenstrategie und größenunabhängiger Stream.
+[x] RC-02.2b.2b.2a – aktive Kopier-Recovery vor Publikation, bestätigtes Staging (#123).
+[~] RC-02.2b.2b.2b.1 – separater privater persistenter Freigabespeicher mit exklusivem Sessionrecord, striktem begrenztem Parser, Bindung an Original und Boot sowie Test mit eigenem Kindprozess. Fünf neue Regressionen; CI offen.
+[ ] RC-02.2b.2b.2b.2 – vertrauenswürdige produktive Session-Discovery, Reservierungsidentität, gezielte Auflösung unterbrochener Kopier-Recovery, Recovery nach Publikation/Rücknahme, Metadatenstrategie und größenunabhängiger Stream.
 [ ] RC-02.2b – Produktivintegration: sichere Trash-Discovery, Originalpfad, reale Datenträger, keine Löschfallbacks.
-[ ] RC-03 – echte Prozessabbruch-/Remount-/Stromausfalltests, Recovery-UI und native Kubuntu/Wayland-Abnahme zuletzt.
+[ ] RC-03 – echte erzwungene Prozessabbruch-/Remount-/Stromausfalltests, Recovery-UI und native Kubuntu/Wayland-Abnahme zuletzt.
 Alle Testlabor-Abschlüsse sind keine Produktiv- oder Releasefreigabe. Frühere CI-Nachträge darunter sind historische Momentaufnahmen.
 
 
@@ -357,3 +358,7 @@ REQUIRES: Abschluss des eingefrorenen PR-Plans #99/#103; Hardening 48097494958 s
 - Keine dauerhafte Vertrauensquelle über Prozessneustarts, keine automatische Auflösung unterbrochener Kopier-Recovery, kein Schutz gegen gleichberechtigte nicht kooperierende Prozesse, keine atomare Quellidentitätsprüfung bei rename. Kopie erhält nur Bytes und private Rechte, keine vollständigen Dateimetadaten. Keine Produktivaktivierung, keine physischen Crash-Tests. RC-02.2b.2b.2b und RC-03 bleiben P0.
 
 - RC-02.2b.2b.2a CI-Nachtrag: HEAD c400e3c, Hardening 48355236502: Rustfmt FAIL (5 Formatierungshunks im isolierten Testmodul, TIEF-Gate). Alle Hunk-Blöcke exakt aus CI übernommen, keine Änderung der Semantik. Frontend/Golden PASS auf der Ausgangsrevision; Rust-Quality zuletzt noch laufend. Nachgelagerte Hardening-Gates übersprungen, kein PASS-Nachweis. Vollständige neue CI erforderlich. Keine Produktivfreigabe.
+
+## RC-02.2b.2b.2b.1 – persistente Freigabe im Testlabor (09.12.2026)
+- #123 auf 86448b4 integriert, Main Quality 48357010444 vollständig PASS; 195 Tests auf geprüftem PR-HEAD 50aadeb. Separater vom Aufrufer vorgegebener privater Speicher außerhalb des Quell-/Staging-Bereichs. Sessionname strikt begrenzt, exklusive 0600-Datei, fsync, kooperative Sperre, längenbegrenzter binärer Frame mit strikt geparstem Intent und Byteprobe. Laden bindet erwarteten Originalpfad, Boot, Größe; aktive Recovery prüft unverändert Staging und exakte Bytes. Fünf neue Tests für echtes reguläres Prozessende mit neu geladenem Record, doppelte Session, falschen Scope, Symlink/Hardlink/überlange und abgeschnittene Records sowie geänderte Bytes bei wiederhergestellter mtime. Kindprozess maximal zehn Sekunden, nur eigene PID bei Timeout. CI offen.
+- Grenzen: Aufrufer muss den vertrauenswürdigen Speicher und die Session unabhängig kennen. Kein Schutz gegen absichtliche Manipulation beider Speicher durch gleichberechtigte Prozesse, keine produktive Session-Discovery oder Schlüsselverwaltung, kein Bootwechsel-Automatismus, keine physische Crash-Evidence. Das 1-MiB-Fixture-Limit und die Beschränkung auf vorpubliziertes bestätigtes Staging bleiben. Keine vollständige Metadaten-Wiederherstellung oder automatische Auflösung unterbrochener Recovery. RC-02.2b.2b.2b.2 und RC-03 bleiben P0.
