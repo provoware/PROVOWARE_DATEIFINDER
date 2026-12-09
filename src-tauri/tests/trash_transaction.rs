@@ -934,6 +934,7 @@ fn inspect_restart(original: &Path, session: &str) -> io::Result<RestartState> {
     for name in [
         "90-recovery-intent",
         "91-recovery-copy",
+        "91-recovery-identity",
         "92-recovery-complete",
     ] {
         if fs::symlink_metadata(fd_path(&stage).join(name)).is_ok() {
@@ -1276,10 +1277,13 @@ fn recover_staged_copy(
     durable_recovery_record(&stage, "90-recovery-intent", &approval.intent)?;
     let copy_path = fd_path(&stage).join("91-recovery-copy");
     let copy = durable_recovery_record(&stage, "91-recovery-copy", &approval.source_bytes)?;
+    let identity = RecoveryCopyIdentity::capture(&copy, &approval.session)?;
+    let identity_bytes = serde_json::to_vec(&identity).map_err(io::Error::other)?;
+    durable_recovery_record(&stage, "91-recovery-identity", &identity_bytes)?;
     before_publish()?;
     if !directories_match()?
         || !source_matches()?
-        || bounded_snapshot(&copy, &copy_path)? != approval.source_bytes
+        || !identity.matches(&copy, &copy_path, approval)?
         || mount_id(&copy)? != intent.mount_id
     {
         return Err(invalid("recovery changed before publication"));
@@ -1290,7 +1294,7 @@ fn recover_staged_copy(
     after_publish()?;
     if !directories_match()?
         || !source_matches()?
-        || bounded_snapshot(&copy, &destination)? != approval.source_bytes
+        || !identity.matches(&copy, &destination, approval)?
     {
         return Err(invalid("recovery publication uncertain"));
     }
@@ -1713,4 +1717,300 @@ fn persistent_approval_refuses_renamed_session_record() {
     recover_staged_copy(&approval, true, || Ok(()), || Ok(())).unwrap();
     assert_eq!(fs::read(&original).unwrap(), b"original");
     assert_eq!(fs::read(stage.join("payload")).unwrap(), b"original");
+}
+
+
+// The identity record is durable before publication. Inode and exact bytes
+// are observational evidence, not authentication against a same-UID attacker.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct RecoveryCopyIdentity {
+    version: u8,
+    session: String,
+    device: u64,
+    inode: u64,
+    length: u64,
+    mtime: i64,
+    mtime_nsec: i64,
+    mount: u64,
+}
+
+impl RecoveryCopyIdentity {
+    fn capture(file: &File, session: &str) -> io::Result<Self> {
+        let meta = file.metadata()?;
+        Ok(Self {
+            version: 1,
+            session: session.to_owned(),
+            device: meta.dev(),
+            inode: meta.ino(),
+            length: meta.len(),
+            mtime: meta.mtime(),
+            mtime_nsec: meta.mtime_nsec(),
+            mount: mount_id(file)?,
+        })
+    }
+
+    fn matches(&self, file: &File, path: &Path, approval: &RecoveryApproval) -> io::Result<bool> {
+        let meta = file.metadata()?;
+        // SAFETY: geteuid has no arguments.
+        let uid = unsafe { libc::geteuid() };
+        Ok(self.version == 1
+            && self.session == approval.session
+            && meta.is_file()
+            && meta.nlink() == 1
+            && meta.uid() == uid
+            && meta.mode() & 0o777 == 0o600
+            && meta.dev() == self.device
+            && meta.ino() == self.inode
+            && meta.len() == self.length
+            && meta.mtime() == self.mtime
+            && meta.mtime_nsec() == self.mtime_nsec
+            && mount_id(file)? == self.mount
+            && bounded_snapshot(file, path)? == approval.source_bytes
+            && same_file(&meta, &file.metadata()?))
+    }
+
+    fn observed(&self, path: &Path, approval: &RecoveryApproval) -> io::Result<Option<bool>> {
+        match open_source(path) {
+            Ok(file) => Ok(Some(self.matches(&file, path, approval)?)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum RecoveryObservation {
+    PrivateCopyObserved,
+    PublishedCopyObserved,
+    CompletedCopyObserved,
+    NeedsReview,
+}
+
+// No cleanup, rename, retry or completion marker is written by this function.
+// An independent, already-loaded approval is required; any ambiguity blocks.
+fn inspect_recovery_copy(approval: &RecoveryApproval) -> io::Result<RecoveryObservation> {
+    use RecoveryObservation::*;
+    let original = &approval.original;
+    let parent_path = original.parent().ok_or_else(|| invalid("missing parent"))?;
+    let name = original
+        .file_name()
+        .ok_or_else(|| invalid("missing original name"))?;
+    let parent = open_directory(parent_path)?;
+    let stage_path = parent_path.join(".dateifinder-transaction-fixture");
+    let stage = private_trash_directory(&stage_path)?;
+    lock_stage(&stage)?;
+    let intent: Intent = serde_json::from_slice(&approval.intent).map_err(io::Error::other)?;
+    let p = parent.metadata()?;
+    let st = stage.metadata()?;
+    let directories_match = || -> io::Result<bool> {
+        Ok(intent.version == 2
+            && intent.original_path_hex == hex(original)
+            && intent.boot_id == boot_id()?
+            && intent.mount_id == mount_id(&parent)?
+            && intent.mount_id == mount_id(&stage)?
+            && intent.parent_device == p.dev()
+            && intent.parent_inode == p.ino()
+            && intent.stage_device == st.dev()
+            && intent.stage_inode == st.ino()
+            && fs::read_link(fd_path(&parent))? == parent_path
+            && fs::read_link(fd_path(&stage))? == stage_path)
+    };
+    if !directories_match()?
+        || read_record(&stage, "00-intent.json", 65536)?.as_deref()
+            != Some(approval.intent.as_slice())
+        || read_record(&stage, "90-recovery-intent", 65536)?.as_deref()
+            != Some(approval.intent.as_slice())
+        || !read_marker(&stage, "10-staged")?
+    {
+        return Ok(NeedsReview);
+    }
+    for marker in [
+        "20-rollback-intent",
+        "30-rolled-back",
+        "30-conflict",
+        "40-publish-intent",
+        "50-info-reserved",
+        "60-published",
+        "70-withdraw-intent",
+        "80-info-withdrawn",
+        "80-withdraw-conflict",
+        "withdrawn.trashinfo",
+    ] {
+        if read_record(&stage, marker, 32768)?.is_some() {
+            return Ok(NeedsReview);
+        }
+    }
+    let payload_path = fd_path(&stage).join("payload");
+    let payload = open_source(&payload_path)?;
+    if observed_source(&stage, OsStr::new("payload"), &intent)? != Some(true)
+        || bounded_snapshot(&payload, &payload_path)? != approval.source_bytes
+    {
+        return Ok(NeedsReview);
+    }
+    let Some(bytes) = read_record(&stage, "91-recovery-identity", 4096)? else {
+        return Ok(NeedsReview);
+    };
+    let identity: RecoveryCopyIdentity = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+    if identity.mount != intent.mount_id || identity.device != intent.stage_device {
+        return Ok(NeedsReview);
+    }
+    let private = identity.observed(&fd_path(&stage).join("91-recovery-copy"), approval)?;
+    let public = identity.observed(&fd_path(&parent).join(name), approval)?;
+    let complete = read_marker(&stage, "92-recovery-complete")?;
+    if !directories_match()? {
+        return Ok(NeedsReview);
+    }
+    Ok(match (private, public, complete) {
+        (Some(true), None, false) => PrivateCopyObserved,
+        (None, Some(true), false) => PublishedCopyObserved,
+        (None, Some(true), true) => CompletedCopyObserved,
+        _ => NeedsReview,
+    })
+}
+
+#[test]
+fn recovery_observation_refuses_replaced_public_copy() {
+    let (_dir, original) = fixture();
+    let tx = Transaction::prepare(&original).unwrap();
+    let approval = RecoveryApproval::capture(&tx, "session-1").unwrap();
+    assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
+    let stage = tx.stage_path.clone();
+    drop(tx);
+    recover_staged_copy(&approval, true, || Ok(()), || Ok(())).unwrap();
+    assert_eq!(
+        inspect_recovery_copy(&approval).unwrap(),
+        RecoveryObservation::CompletedCopyObserved
+    );
+    let retained = stage.join("retained-copy");
+    fs::rename(&original, &retained).unwrap();
+    fs::copy(&retained, &original).unwrap();
+    assert_eq!(
+        inspect_recovery_copy(&approval).unwrap(),
+        RecoveryObservation::NeedsReview
+    );
+    assert_eq!(fs::read(&original).unwrap(), b"original");
+    assert_eq!(fs::read(retained).unwrap(), b"original");
+    assert_eq!(fs::read(stage.join("payload")).unwrap(), b"original");
+}
+
+#[test]
+fn recovery_observation_refuses_collision_and_missing_identity() {
+    let (_dir, original) = fixture();
+    let tx = Transaction::prepare(&original).unwrap();
+    let approval = RecoveryApproval::capture(&tx, "session-1").unwrap();
+    assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
+    let stage = tx.stage_path.clone();
+    drop(tx);
+    assert!(
+        recover_staged_copy(&approval, true, || Err(invalid("interrupted")), || Ok(())).is_err()
+    );
+    assert_eq!(
+        inspect_recovery_copy(&approval).unwrap(),
+        RecoveryObservation::PrivateCopyObserved
+    );
+    fs::write(&original, b"foreign").unwrap();
+    assert_eq!(
+        inspect_recovery_copy(&approval).unwrap(),
+        RecoveryObservation::NeedsReview
+    );
+    fs::rename(
+        stage.join("91-recovery-identity"),
+        stage.join("retained-identity"),
+    )
+    .unwrap();
+    assert_eq!(
+        inspect_recovery_copy(&approval).unwrap(),
+        RecoveryObservation::NeedsReview
+    );
+    assert_eq!(fs::read(&original).unwrap(), b"foreign");
+    assert_eq!(fs::read(stage.join("91-recovery-copy")).unwrap(), b"original");
+    assert_eq!(fs::read(stage.join("payload")).unwrap(), b"original");
+}
+
+#[test]
+fn recovery_observation_survives_sigkill_at_publication_boundaries() {
+    use std::os::unix::process::ExitStatusExt;
+    const CHILD_ROOT: &str = "DATEIFINDER_TEST_KILL_ROOT";
+    const CHILD_PHASE: &str = "DATEIFINDER_TEST_KILL_PHASE";
+    const SESSION: &str = "kill-session";
+    if let Some(root) = std::env::var_os(CHILD_ROOT) {
+        let root = PathBuf::from(root);
+        let phase = std::env::var(CHILD_PHASE).unwrap();
+        assert!(phase == "before" || phase == "after");
+        let source = root.join("source");
+        let store = root.join("approval-store");
+        private_fixture_dir(&source).unwrap();
+        private_fixture_dir(&store).unwrap();
+        let original = source.join("original.txt");
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&original)
+            .unwrap();
+        file.write_all(b"original").unwrap();
+        file.sync_all().unwrap();
+        open_directory(&source).unwrap().sync_all().unwrap();
+        let tx = Transaction::prepare(&original).unwrap();
+        persist_approval(&tx, &store, SESSION).unwrap();
+        assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
+        drop(tx);
+        let approval = load_approval(&store, &original, SESSION).unwrap();
+        let kill_at = |boundary: &str| -> io::Result<()> {
+            if phase == boundary {
+                // SAFETY: this is the dedicated isolated test child, not the
+                // parent test runner or any unrelated process.
+                unsafe { libc::raise(libc::SIGKILL) };
+                return Err(invalid("SIGKILL unexpectedly returned"));
+            }
+            Ok(())
+        };
+        recover_staged_copy(&approval, true, || kill_at("before"), || kill_at("after")).unwrap();
+        panic!("child must be killed at the selected boundary");
+    }
+    for (phase, expected) in [
+        ("before", RecoveryObservation::PrivateCopyObserved),
+        ("after", RecoveryObservation::PublishedCopyObserved),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let root_path = root.path().canonicalize().unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "recovery_observation_survives_sigkill_at_publication_boundaries",
+            ])
+            .env(CHILD_ROOT, &root_path)
+            .env(CHILD_PHASE, phase)
+            .spawn()
+            .unwrap();
+        let start = std::time::Instant::now();
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert_eq!(status.signal(), Some(libc::SIGKILL));
+                break;
+            }
+            if start.elapsed() >= std::time::Duration::from_secs(10) {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("fixture child exceeded its time budget");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let original = root_path.join("source/original.txt");
+        let store = root_path.join("approval-store");
+        let stage = root_path.join("source/.dateifinder-transaction-fixture");
+        let approval = load_approval(&store, &original, SESSION).unwrap();
+        assert_eq!(inspect_recovery_copy(&approval).unwrap(), expected);
+        assert_eq!(fs::read(stage.join("payload")).unwrap(), b"original");
+        assert!(!stage.join("92-recovery-complete").exists());
+        assert!(recover_staged_copy(&approval, true, || Ok(()), || Ok(())).is_err());
+        if phase == "before" {
+            assert!(!original.exists());
+            assert_eq!(fs::read(stage.join("91-recovery-copy")).unwrap(), b"original");
+        } else {
+            assert_eq!(fs::read(&original).unwrap(), b"original");
+            assert!(!stage.join("91-recovery-copy").exists());
+        }
+    }
 }
