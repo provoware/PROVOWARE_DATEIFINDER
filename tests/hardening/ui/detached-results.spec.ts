@@ -147,4 +147,6 @@ test("chart filter requests whole-result projection and blocks actions until res
   await page.getByRole("button", { name: "Filter zurücksetzen" }).click();
   await expect(page.locator("#detached-count")).toHaveText("2 Treffer");
   await expect(page.getByRole("button", { name: "Kopieren", exact: true })).toBeEnabled();
+  await page.locator("#detached-summary-chart .detached-filter-segment").first().click();
+  await expect(page.locator("#detached-count")).toHaveText("1 von 2 Treffer");
 });

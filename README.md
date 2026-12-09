@@ -468,3 +468,9 @@ NI-20261208-02/07: Aktionsfreigabe aus 5d0a1a4 übernommen und an native Broker-
 09.12.2026 · NI-20261208-02: Filteranbindung ce2c846 auf korrigierten Modellstand f8814b4 übertragen. Beide Formatkorrekturen und Dokumentationshistorie erhalten. Vorgänger-Gates und eigene CI erforderlich.
 
 09.12.2026 · NI-20261208-02: Quality 48197094887 PASS; Hardening 48197094909 FAIL in UI-E2E (Job 147939612195: 67 PASS, 1 FAIL). Reproduzierter Testkonflikt: ungenauer Button-Locator 'Zurück' trifft auch 'Filter zurücksetzen'. Locator auf Navigation Trefferseiten und exakten Buttonnamen eingeschränkt; Produktionscode, Assertions und Sicherheitsgates unverändert. Rust-Suite 70/70 PASS. Neue vollständige CI erforderlich. Folgepatches 1b3c90e und 1184632 bleiben gesichert und müssen unter Erhalt der Testkorrektur übertragen werden. Kein Main-Merge.
+
+09.12.2026 · NI-20261208-02: Diagrammsegmente zusätzlich per Maus klickbar, gleiches Filterverhalten wie tastaturbedienbare Legendenbuttons; Tooltip mit Gruppenzahl, kein eigener Tabstopp. Browser-Test um Segmentklick ergänzt. Eigene CI und native Prüfung offen.
+
+09.12.2026 · NI-20261208-02: Segmentklick 793b84c auf korrigierten Filterstand 9a35841 übertragen; Vorgängergates und eigene CI erforderlich.
+
+09.12.2026 · NI-20261208-02: Segmentklick 1b3c90e auf UI-Testfix 2a693a8 übertragen; präziser Navigations-Locator und vollständige Historie erhalten. Eigene CI und grüner Vorgänger erforderlich.

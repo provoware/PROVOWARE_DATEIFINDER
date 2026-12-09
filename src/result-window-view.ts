@@ -125,14 +125,18 @@ function renderSummary(page: Page | null): void {
     button.textContent = `${group.label}: ${number.format(group.count)}`;
     const filter = chartFilterAt(s, mode, index);
     button.disabled = busy || !filter;
-    button.addEventListener("click", () => {
+    const applyFilter = () => {
       if (!filter || busy || stopped || document.hidden || current !== page) return;
       const session = page.filtered ? activeFilter?.session : page.session;
       if (!session) return;
       activeFilter = { session, filter };
       activeLabel = group.label;
       void refresh(0);
-    });
+    };
+    button.addEventListener("click", applyFilter);
+    segment.title = button.textContent;
+    segment.classList.add("detached-filter-segment");
+    segment.addEventListener("click", applyFilter);
     item.append(button);
     summaryLegend.append(item);
   }
