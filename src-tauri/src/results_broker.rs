@@ -66,6 +66,8 @@ fn valid_page(page: &Value) -> bool {
         "actionApplied",
         "actions",
         "summary",
+        "filtered",
+        "sourceTotal",
     ];
     let row_keys = [
         "index",
@@ -117,8 +119,10 @@ fn valid_page(page: &Value) -> bool {
             .get("actionApplied")
             .is_some_and(|v| v.is_null() || v.is_boolean())
         && object.get("actions").is_some_and(valid_actions)
+        && valid_filter_projection(object)
         && object.get("summary").is_some_and(|summary| {
-            summary.is_null() || valid_summary(summary, object.get("total").and_then(Value::as_u64))
+            summary.is_null()
+                || valid_summary(summary, object.get("sourceTotal").and_then(Value::as_u64))
         })
         && rows.len() <= 64
         && rows.iter().all(|row| {
@@ -129,6 +133,30 @@ fn valid_page(page: &Value) -> bool {
             })
         })
         && serde_json::to_vec(page).is_ok_and(|bytes| bytes.len() <= MAX_PAGE_BYTES)
+}
+
+fn valid_filter_projection(object: &serde_json::Map<String, Value>) -> bool {
+    let (Some(filtered), Some(source), Some(total), Some(session)) = (
+        object.get("filtered").and_then(Value::as_bool),
+        object.get("sourceTotal").and_then(Value::as_u64),
+        object.get("total").and_then(Value::as_u64),
+        object.get("session").and_then(Value::as_str),
+    ) else {
+        return false;
+    };
+    if source > 20_000 || source < total || session.starts_with("filter:") != filtered {
+        return false;
+    }
+    if !filtered {
+        return source == total;
+    }
+    object.get("selectionApplied").is_some_and(Value::is_null)
+        && object.get("actionApplied").is_some_and(Value::is_null)
+        && object.get("actions").is_some_and(|actions| {
+            ["copy", "move", "zip", "trash"]
+                .iter()
+                .all(|key| actions.get(*key).and_then(Value::as_bool) == Some(false))
+        })
 }
 
 fn valid_summary(value: &Value, total: Option<u64>) -> bool {
@@ -236,7 +264,7 @@ mod tests {
     fn page() -> Value {
         json!({"status":"ok","session":"test","revision":0,"offset":0,"total":0,
             "nextOffset":null,"searching":false,"limitReached":false,"rows":[],"theme":"cyan","selectionApplied":null,"actionApplied":null,
-            "actions":{"selectedCount":0,"copy":false,"move":false,"zip":false,"trash":false},"summary":null})
+            "actions":{"selectedCount":0,"copy":false,"move":false,"zip":false,"trash":false},"summary":null,"filtered":false,"sourceTotal":0})
     }
 
     #[test]
@@ -257,6 +285,20 @@ mod tests {
         invalid = valid;
         invalid["path"] = json!("/private");
         assert!(!valid_summary(&invalid, Some(3)));
+    }
+
+    #[test]
+    fn filtered_projection_has_no_action_authority() {
+        let mut filtered = page();
+        filtered["filtered"] = json!(true);
+        filtered["session"] = json!("filter:test");
+        filtered["sourceTotal"] = json!(4);
+        assert!(valid_page(&filtered));
+        filtered["actions"]["copy"] = json!(true);
+        assert!(!valid_page(&filtered));
+        filtered["actions"]["copy"] = json!(false);
+        filtered["session"] = json!("test");
+        assert!(!valid_page(&filtered));
     }
 
     #[test]

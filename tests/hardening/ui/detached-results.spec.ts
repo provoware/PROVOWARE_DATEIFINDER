@@ -8,6 +8,7 @@ test("detached results page displays bounded read-only rows and navigation", asy
       return { status: "ok", session: "test", revision: 1, offset, total,
         nextOffset: end < total ? end : null, searching: false, limitReached: true, theme: "purple", selectionApplied: null, actionApplied: null,
         actions: { selectedCount: 1, copy: true, move: true, zip: true, trash: false },
+        filtered: false, sourceTotal: total,
         summary: { image: 0, document: 0, audio: 0, other: 130, totalBytes: 133120, years: [], olderYears: 0, undated: 130, sizes: [0,130,0,0,0,0,0] },
         rows: Array.from({ length: end - offset }, (_, i) => ({
           index: offset + i, name: "Datei " + (offset + i), path: "/fixture/<img src=x>",
@@ -55,7 +56,7 @@ test("detached selection is versioned, acknowledged, and rejects stale coordinat
       }
       return { status: "ok", session: "test", revision, offset: 0, total: 1, nextOffset: null,
         searching: false, limitReached: false, theme: "cyan", selectionApplied, actionApplied: null,
-        actions: { selectedCount: selected ? 1 : 0, copy: selected, move: selected, zip: selected, trash: selected }, summary: null,
+        actions: { selectedCount: selected ? 1 : 0, copy: selected, move: selected, zip: selected, trash: selected }, summary: null, filtered: false, sourceTotal: 1,
         rows: [{ index: 0, name: "Datei", path: "/fixture/datei", nameTruncated: false,
           pathTruncated: false, kind: "text", sizeBytes: 1, modifiedAt: null, selected, previewed: selected }] };
     }, __advanceResultsRevision__: () => { revision++; } });
@@ -81,7 +82,7 @@ test("detached action sends only a versioned dialog intent", async ({ page }) =>
       return { status: "ok", session: "test", revision: 3, offset: 0, total: 1, nextOffset: null,
         searching: false, limitReached: false, theme: "cyan", selectionApplied: null,
         actionApplied: action ? true : null,
-        actions: { selectedCount: 1, copy: !action, move: !action, zip: !action, trash: false }, summary: null,
+        actions: { selectedCount: 1, copy: !action, move: !action, zip: !action, trash: false }, summary: null, filtered: false, sourceTotal: 1,
         rows: [{ index: 0, name: "Datei", path: "/fixture/datei", nameTruncated: false,
           pathTruncated: false, kind: "text", sizeBytes: 1, modifiedAt: null, selected: true, previewed: true }] };
     } });
@@ -119,4 +120,31 @@ test("year and size summaries preserve all counts including older and unknown", 
   expect(summary?.sizes).toEqual([1,0,5,0,0,0,1]);
   expect(validDetachedFindingsSummary({ ...summary, sizes: [0,0,0,0,0,0,0] }, 7)).toBe(false);
   expect(validDetachedFindingsSummary({ ...summary, years: [{year:2026,count:3},{year:2026,count:2}], olderYears: 0, undated: 2 }, 7)).toBe(false);
+});
+
+
+test("chart filter requests whole-result projection and blocks actions until reset", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window, { __DATEIFINDER_RESULTS_TEST_REQUEST__: async (_offset: number, _selection: unknown, _action: unknown, filter?: { session: string; filter: { mode: string; key: string } }) => {
+      Object.assign(window, { __lastChartFilter__: filter ?? null });
+      const filtered = !!filter;
+      return { status: "ok", session: filtered ? "filter:test" : "test", revision: 1,
+        offset: 0, total: filtered ? 1 : 2, sourceTotal: 2, filtered, nextOffset: null,
+        searching: false, limitReached: false, theme: "cyan", selectionApplied: null, actionApplied: null,
+        actions: { selectedCount: 1, copy: !filtered, move: !filtered, zip: !filtered, trash: false },
+        summary: { image: 1, document: 0, audio: 0, other: 1, totalBytes: 2, years: [], olderYears: 0, undated: 2, sizes: [0,2,0,0,0,0,0] },
+        rows: Array.from({ length: filtered ? 1 : 2 }, (_, index) => ({ index, name: index ? "Text" : "Bild", path: "/fixture", nameTruncated: false, pathTruncated: false, kind: index ? "text" : "image", sizeBytes: 1, modifiedAt: null, selected: true, previewed: false })) };
+    } });
+  });
+  await page.goto("/results.html");
+  await expect(page.locator("#detached-count")).toHaveText("2 Treffer");
+  await page.getByText("Trefferstatistik", { exact: true }).click();
+  await page.getByRole("button", { name: "Bilder: 1" }).click();
+  await expect(page.locator("#detached-count")).toHaveText("1 von 2 Treffer");
+  expect(await page.evaluate(() => (window as unknown as { __lastChartFilter__: unknown }).__lastChartFilter__)).toEqual({ session: "test", filter: { mode: "type", key: "image" } });
+  await expect(page.getByRole("checkbox")).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Kopieren", exact: true })).toBeDisabled();
+  await page.getByRole("button", { name: "Filter zurücksetzen" }).click();
+  await expect(page.locator("#detached-count")).toHaveText("2 Treffer");
+  await expect(page.getByRole("button", { name: "Kopieren", exact: true })).toBeEnabled();
 });

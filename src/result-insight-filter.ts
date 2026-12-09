@@ -1,4 +1,4 @@
-import { modifiedYear, sizeGroup, type InsightFile } from "./findings-insights";
+import { modifiedYear, sizeGroup, type InsightFile, type InsightMode, type DetachedFindingsSummary } from "./findings-insights";
 import { RESULT_WINDOW_MAX_RESULTS } from "./result-window-page";
 
 const TYPES = ["image", "document", "audio", "other"] as const;
@@ -82,4 +82,35 @@ export function groupResultFolders(rows: readonly FolderRow[]): FolderGroups | n
     otherCount: ranked.slice(MAX_FOLDER_GROUPS).reduce((sum, group) => sum + group.count, 0),
     unknownCount,
   };
+}
+
+export function chartFilterAt(summary: DetachedFindingsSummary, mode: InsightMode, index: number): ChartFilter | null {
+  if (!Number.isSafeInteger(index) || index < 0) return null;
+  if (mode === "type") {
+    const key = TYPES[index];
+    return key ? { mode, key } : null;
+  }
+  if (mode === "size") {
+    const key = SIZES[index];
+    return key ? { mode, key } : null;
+  }
+  const year = summary.years[index]?.year;
+  if (year !== undefined) return { mode: "year", key: year };
+  if (index === summary.years.length && summary.olderYears > 0) {
+    const cutoff = summary.years.at(-1)?.year;
+    return cutoff === undefined ? null : { mode: "older", key: cutoff };
+  }
+  return index === summary.years.length + 1 ? { mode: "year", key: "unknown" } : null;
+}
+
+export interface SessionChartFilter {
+  session: string;
+  filter: ChartFilter;
+}
+export function parseSessionChartFilter(value: unknown): SessionChartFilter | null {
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length !== 2) return null;
+  const { session, filter } = value as { session?: unknown; filter?: unknown };
+  const parsed = parseChartFilter(filter);
+  return typeof session === "string" && session.length > 0 && session.length <= 100 && parsed
+    ? { session, filter: parsed } : null;
 }
