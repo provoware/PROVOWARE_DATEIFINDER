@@ -306,6 +306,31 @@ mod tests {
     }
 
     #[test]
+    fn changed_parent_never_authorizes_journal_candidate() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let parent = root.join("source");
+        fs::create_dir(&parent).unwrap();
+        let original = parent.join("file");
+        let journal =
+            TrashJournal::prepare(&root, "action-swap", &root, &original, "id").unwrap();
+        assert!(journal.recovery_anchor_matches());
+        let record_path = journal.record_path.clone();
+        fs::rename(&parent, root.join("old")).unwrap();
+        fs::create_dir(&parent).unwrap();
+        assert!(!journal.recovery_anchor_matches());
+        let candidate = crate::trash_lookup::Candidate {
+            path: root.join("Trash/files/file"),
+            identity: "id".into(),
+        };
+        journal.finish(true, Some(candidate)).unwrap();
+        let record: Record = serde_json::from_slice(&fs::read(record_path).unwrap()).unwrap();
+        assert_eq!(record.status, "trashed_unresolved");
+        assert!(record.candidate_path_hex.is_none());
+        assert!(!original.exists());
+    }
+
+    #[test]
     fn hardlinked_journal_is_rejected() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
