@@ -931,7 +931,11 @@ fn inspect_restart(original: &Path, session: &str) -> io::Result<RestartState> {
     let source = observed_source(&parent, name, &intent)?;
     let payload = observed_source(&stage, OsStr::new("payload"), &intent)?;
     let retained = read_record(&stage, "withdrawn.trashinfo", 32768)?;
-    for name in ["90-recovery-intent", "91-recovery-copy", "92-recovery-complete"] {
+    for name in [
+        "90-recovery-intent",
+        "91-recovery-copy",
+        "92-recovery-complete",
+    ] {
         if fs::symlink_metadata(fd_path(&stage).join(name)).is_ok() {
             return Ok(NeedsReview);
         }
@@ -1125,7 +1129,6 @@ fn restart_observes_withdrawn_metadata_without_retry() {
     assert_eq!(fs::read(foreign).unwrap(), b"foreign");
 }
 
-
 // Active recovery laboratory: the caller holds an independently captured
 // approval from before staging. This is intentionally not a production
 // persistent trust store. No journal alone may authorize writing a file.
@@ -1174,9 +1177,7 @@ impl RecoveryApproval {
 fn bounded_snapshot(file: &File, path: &Path) -> io::Result<Vec<u8>> {
     use std::os::unix::fs::FileExt;
     let before = file.metadata()?;
-    if before.len() > RECOVERY_FIXTURE_LIMIT
-        || !same_file(&before, &fs::symlink_metadata(path)?)
-    {
+    if before.len() > RECOVERY_FIXTURE_LIMIT || !same_file(&before, &fs::symlink_metadata(path)?) {
         return Err(invalid("unsafe recovery snapshot"));
     }
     let mut bytes = vec![0; before.len() as usize];
@@ -1352,13 +1353,9 @@ fn active_recovery_interruption_after_publish_blocks_retry() {
     assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
     let stage = tx.stage_path.clone();
     drop(tx);
-    assert!(recover_staged_copy(
-        &approval,
-        true,
-        || Ok(()),
-        || Err(invalid("interrupted"))
-    )
-    .is_err());
+    assert!(
+        recover_staged_copy(&approval, true, || Ok(()), || Err(invalid("interrupted"))).is_err()
+    );
     assert_eq!(fs::read(&original).unwrap(), b"original");
     assert_eq!(fs::read(stage.join("payload")).unwrap(), b"original");
     assert!(!stage.join("92-recovery-complete").exists());
@@ -1377,13 +1374,9 @@ fn active_recovery_interruption_before_publish_blocks_retry() {
     assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
     let stage = tx.stage_path.clone();
     drop(tx);
-    assert!(recover_staged_copy(
-        &approval,
-        true,
-        || Err(invalid("interrupted")),
-        || Ok(())
-    )
-    .is_err());
+    assert!(
+        recover_staged_copy(&approval, true, || Err(invalid("interrupted")), || Ok(())).is_err()
+    );
     assert!(!original.exists());
     assert_eq!(fs::read(stage.join("payload")).unwrap(), b"original");
     assert_eq!(
