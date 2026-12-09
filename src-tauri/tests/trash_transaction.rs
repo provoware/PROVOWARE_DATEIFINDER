@@ -500,7 +500,8 @@ fn withdraw_reservation(
         // overwrite either name or discard any entry to repair the conflict.
         if tx.parent_unchanged()
             && trash.unchanged()
-            && rename_noreplace(&tx.stage, retained_name, &trash.info, OsStr::new(info_name)).is_ok()
+            && rename_noreplace(&tx.stage, retained_name, &trash.info, OsStr::new(info_name))
+                .is_ok()
         {
             trash.info.sync_all()?;
             tx.stage.sync_all()?;
@@ -739,7 +740,9 @@ fn modified_reservation_is_not_published() {
     let trash = FixtureTrash::new(original.parent().unwrap()).unwrap();
     assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
     let info = trash.root.join("info/session-1.trashinfo");
-    let altered = trash_info(&original, None).unwrap().replace("Path=", "Poth=");
+    let altered = trash_info(&original, None)
+        .unwrap()
+        .replace("Path=", "Poth=");
     assert!(publish_fixture(&tx, &trash, "session-1", || {
         fs::write(&info, altered.as_bytes())
     })
