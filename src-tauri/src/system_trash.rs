@@ -244,11 +244,13 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"original");
         cancelled.store(true, Ordering::Release);
         let called = Cell::new(false);
-        assert!(checked_trash(&root, &path, &identity, &cancelled, &held, |_| {
-            called.set(true);
-            Ok(())
-        })
-        .is_err());
+        assert!(
+            checked_trash(&root, &path, &identity, &cancelled, &held, |_| {
+                called.set(true);
+                Ok(())
+            })
+            .is_err()
+        );
         assert!(!called.get());
         assert_eq!(fs::read(&path).unwrap(), b"original");
     }
@@ -274,11 +276,13 @@ mod tests {
         assert!(!called.get());
         let link = root.join("link.txt");
         std::os::unix::fs::symlink(&path, &link).unwrap();
-        assert!(checked_trash(&root, &link, &identity, &cancelled, &held, |_| {
-            called.set(true);
-            Ok(())
-        })
-        .is_err());
+        assert!(
+            checked_trash(&root, &link, &identity, &cancelled, &held, |_| {
+                called.set(true);
+                Ok(())
+            })
+            .is_err()
+        );
         assert!(!called.get());
         assert_eq!(fs::read(&path).unwrap(), b"replacement");
     }
@@ -310,21 +314,25 @@ mod tests {
         let saved = std::mem::take(&mut held.anchor);
         let called = Cell::new(false);
         let cancelled = AtomicBool::new(false);
-        assert!(checked_trash(&root, &path, &identity, &cancelled, &held, |_| {
-            called.set(true);
-            Ok(())
-        })
-        .is_err());
+        assert!(
+            checked_trash(&root, &path, &identity, &cancelled, &held, |_| {
+                called.set(true);
+                Ok(())
+            })
+            .is_err()
+        );
         assert!(!called.get());
         held.anchor = saved;
         fs::rename(&parent, root.join("old")).unwrap();
         fs::create_dir(&parent).unwrap();
         fs::write(&path, b"replacement").unwrap();
-        assert!(checked_trash(&root, &path, &identity, &cancelled, &held, |_| {
-            called.set(true);
-            Ok(())
-        })
-        .is_err());
+        assert!(
+            checked_trash(&root, &path, &identity, &cancelled, &held, |_| {
+                called.set(true);
+                Ok(())
+            })
+            .is_err()
+        );
         assert!(!called.get());
         assert_eq!(fs::read(&path).unwrap(), b"replacement");
         assert_eq!(fs::read(root.join("old/original.txt")).unwrap(), b"original");
