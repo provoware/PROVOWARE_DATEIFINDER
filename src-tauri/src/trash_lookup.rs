@@ -133,7 +133,97 @@ fn owned_directory(path: &Path) -> bool {
     }) && path.canonicalize().ok().as_deref() == Some(path)
 }
 
+// Read Linux mountinfo rather than guessing from st_dev (bind mounts may
+// share device numbers). Reject ambiguous stacked mount points.
+fn mount_topdir(original: &Path) -> Option<PathBuf> {
+    let parent = original.parent()?;
+    if parent.canonicalize().ok().as_deref() != Some(parent) {
+        return None;
+    }
+    let file = File::open("/proc/self/mountinfo").ok()?;
+    let mut bytes = Vec::new();
+    file.take(4 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > 4 * 1024 * 1024 {
+        return None;
+    }
+    mount_topdir_from(&bytes, parent)
+}
+
+fn mount_topdir_from(bytes: &[u8], parent: &Path) -> Option<PathBuf> {
+    let mut best: Option<PathBuf> = None;
+    let mut ambiguous = false;
+    for line in bytes.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
+        let field = line.split(|byte| *byte == b' ').nth(4)?;
+        let mut decoded = Vec::with_capacity(field.len());
+        let mut index = 0;
+        while index < field.len() {
+            if field[index] == b'\\' {
+                let escape = field.get(index + 1..index + 4)?;
+                decoded.push(match escape {
+                    b"040" => b' ',
+                    b"011" => b'\t',
+                    b"012" => b'\n',
+                    b"134" => b'\\',
+                    _ => return None,
+                });
+                index += 4;
+            } else {
+                decoded.push(field[index]);
+                index += 1;
+            }
+        }
+        let mount = PathBuf::from(std::ffi::OsStr::from_bytes(&decoded));
+        if !mount.is_absolute() || !parent.starts_with(&mount) {
+            continue;
+        }
+        let depth = mount.components().count();
+        let current = best.as_ref().map_or(0, |path| path.components().count());
+        if depth > current {
+            best = Some(mount);
+            ambiguous = false;
+        } else if depth == current {
+            ambiguous = true;
+        }
+    }
+    if ambiguous { None } else { best }
+}
+
+fn volume_trash_roots(topdir: &Path) -> Vec<PathBuf> {
+    // SAFETY: geteuid has no arguments.
+    let uid = unsafe { libc::geteuid() };
+    let mut roots = Vec::new();
+    if topdir.canonicalize().ok().as_deref() != Some(topdir) {
+        return roots;
+    }
+    let shared = topdir.join(".Trash");
+    if fs::symlink_metadata(&shared).is_ok_and(|metadata| {
+        metadata.is_dir() && metadata.mode() & 0o1000 != 0
+    }) && shared.canonicalize().ok().as_deref() == Some(&shared)
+    {
+        let user = shared.join(uid.to_string());
+        if owned_directory(&user) {
+            roots.push(user);
+        }
+    }
+    let user = topdir.join(format!(".Trash-{uid}"));
+    if owned_directory(&user) {
+        roots.push(user);
+    }
+    roots
+}
+
 pub(crate) fn locate(trash: &Path, original: &Path, held: &File) -> Option<Candidate> {
+    locate_at(trash, original, held, None)
+}
+
+fn locate_at(
+    trash: &Path,
+    original: &Path,
+    held: &File,
+    topdir: Option<&Path>,
+) -> Option<Candidate> {
     let files = trash.join("files");
     let info = trash.join("info");
     if !owned_directory(trash) || !owned_directory(&files) || !owned_directory(&info) {
@@ -166,7 +256,7 @@ pub(crate) fn locate(trash: &Path, original: &Path, held: &File) -> Option<Candi
         let mut bytes = Vec::new();
         file.take(MAX_INFO_BYTES + 1).read_to_end(&mut bytes).ok()?;
         if bytes.len() as u64 > MAX_INFO_BYTES
-            || original_path(&bytes, None)?.as_slice() != original.as_os_str().as_bytes()
+            || original_path(&bytes, topdir)?.as_slice() != original.as_os_str().as_bytes()
             || found.is_some()
         {
             return None;
@@ -183,6 +273,29 @@ pub(crate) fn locate(trash: &Path, original: &Path, held: &File) -> Option<Candi
     found
 }
 
+// Return a candidate only when the original volume can still be established.
+// Existing callers retain the home-only lookup until journal integration.
+pub(crate) fn locate_volume(
+    original: &Path,
+    held: &File,
+) -> Option<Candidate> {
+    let topdir = mount_topdir(original)?;
+    let source = held.metadata().ok()?;
+    if fs::metadata(&topdir).ok()?.dev() != source.dev() {
+        return None;
+    }
+    let mut found = None;
+    for trash in volume_trash_roots(&topdir) {
+        if let Some(candidate) = locate_at(&trash, original, held, Some(&topdir)) {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(candidate);
+        }
+    }
+    found
+}
+
 // Deliberately retain the trash entry: the first restore implementation is
 // a verified recovery copy, not a destructive removal from the trash.
 pub(crate) fn recover_copy(
@@ -192,6 +305,16 @@ pub(crate) fn recover_copy(
     candidate: &Candidate,
     cancelled: &AtomicBool,
 ) -> Result<(), String> {
+    let volume_topdir = mount_topdir(original);
+    let volume_roots = volume_topdir.as_deref().map_or_else(Vec::new, volume_trash_roots);
+    let candidate_trash = candidate.path.parent().and_then(Path::parent);
+    let (trash, topdir) = if candidate_trash == Some(trash) {
+        (trash, None)
+    } else {
+        let selected = volume_roots.iter().find(|path| Some(path.as_path()) == candidate_trash)
+            .ok_or("Datenträgerpapierkorb nicht sicher zugeordnet.")?;
+        (selected.as_path(), volume_topdir.as_deref())
+    };
     let parent = original.parent().ok_or("Originalordner fehlt.")?;
     let name = original.file_name().ok_or("Originalname fehlt.")?;
     if !original.starts_with(root)
@@ -203,7 +326,7 @@ pub(crate) fn recover_copy(
     }
     let mut source = hold_source(&candidate.path, &candidate.identity)
         .ok_or("Papierkorbeintrag wurde verändert oder entfernt.")?;
-    let found = locate(trash, original, &source).ok_or("Papierkorbeintrag nicht eindeutig.")?;
+    let found = locate_at(trash, original, &source, topdir).ok_or("Papierkorbeintrag nicht eindeutig.")?;
     if found.path != candidate.path || found.identity != candidate.identity {
         return Err("Papierkorbeintrag stimmt nicht mehr überein.".into());
     }
@@ -317,6 +440,40 @@ pub(crate) fn recover_copy(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mountinfo_uses_deepest_component_and_rejects_stacked_mounts() {
+        let data = b"1 0 8:1 / / rw - ext4 /dev/a rw\n2 1 8:2 / /media/a\\040b rw - ext4 /dev/b rw\n";
+        assert_eq!(
+            mount_topdir_from(data, Path::new("/media/a b/folder")),
+            Some(PathBuf::from("/media/a b"))
+        );
+        assert_eq!(
+            mount_topdir_from(data, Path::new("/media/a b-other")),
+            Some(PathBuf::from("/"))
+        );
+        let mut stacked = data.to_vec();
+        stacked.extend_from_slice(b"3 2 8:3 / /media/a\\040b rw - ext4 /dev/c rw\n");
+        assert!(mount_topdir_from(&stacked, Path::new("/media/a b")).is_none());
+    }
+
+    #[test]
+    fn volume_roots_reject_symlinks_and_nonsticky_shared_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let top = temp.path().canonicalize().unwrap();
+        let shared = top.join(".Trash");
+        fs::create_dir(&shared).unwrap();
+        // SAFETY: geteuid has no arguments.
+        let uid = unsafe { libc::geteuid() };
+        let user = shared.join(uid.to_string());
+        fs::create_dir(&user).unwrap();
+        assert!(volume_trash_roots(&top).is_empty());
+        fs::set_permissions(&shared, fs::Permissions::from_mode(0o1777)).unwrap();
+        assert_eq!(volume_trash_roots(&top), vec![user.clone()]);
+        let fallback = top.join(format!(".Trash-{uid}"));
+        std::os::unix::fs::symlink(&user, &fallback).unwrap();
+        assert_eq!(volume_trash_roots(&top), vec![user]);
+    }
 
     #[test]
     fn original_path_preserves_bytes_and_rejects_ambiguous_metadata() {
