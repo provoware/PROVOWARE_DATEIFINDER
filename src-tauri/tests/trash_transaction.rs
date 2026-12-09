@@ -448,6 +448,70 @@ fn absent(path: &Path) -> io::Result<()> {
     }
 }
 
+// Match both the held inode and its exact expected contents. The post-move
+// check deliberately ignores ctime, which rename itself changes.
+fn reservation_matches(info: &File, path: &Path, expected: &[u8]) -> io::Result<bool> {
+    use std::os::unix::fs::FileExt;
+    let before = info.metadata()?;
+    let named = fs::symlink_metadata(path)?;
+    if !same_file(&before, &named) || before.len() != expected.len() as u64 {
+        return Ok(false);
+    }
+    let mut bytes = vec![0; expected.len()];
+    info.read_exact_at(&mut bytes, 0)?;
+    let after = info.metadata()?;
+    let named_after = fs::symlink_metadata(path)?;
+    Ok(bytes == expected
+        && same_file(&before, &after)
+        && same_file(&after, &named_after)
+        && before.ctime() == after.ctime()
+        && before.ctime_nsec() == after.ctime_nsec())
+}
+
+// Only after a confirmed no-replace collision, while the original payload
+// is still staged. Retain the reserved metadata privately, never unlink it.
+// This fixture does not authorize restart recovery from an untrusted journal.
+fn withdraw_reservation(
+    tx: &Transaction,
+    trash: &FixtureTrash,
+    info: &File,
+    info_name: &str,
+    expected: &[u8],
+) -> io::Result<()> {
+    let source = fd_path(&trash.info).join(info_name);
+    let retained_name = OsStr::new("withdrawn.trashinfo");
+    let retained = fd_path(&tx.stage).join(retained_name);
+    if !tx.parent_unchanged() || !trash.unchanged() {
+        return Err(invalid("directory changed before withdrawal"));
+    }
+    if mount_id(info)? != mount_id(&tx.stage)? || !reservation_matches(info, &source, expected)? {
+        return Err(invalid("reservation changed before withdrawal"));
+    }
+    let payload = fd_path(&tx.stage).join("payload");
+    if !same_file(&tx.initial, &fs::symlink_metadata(&payload)?) {
+        return Err(invalid("payload no longer staged"));
+    }
+    tx.marker("70-withdraw-intent")?;
+    rename_noreplace(&trash.info, OsStr::new(info_name), &tx.stage, retained_name)?;
+    trash.info.sync_all()?;
+    tx.stage.sync_all()?;
+    if !reservation_matches(info, &retained, expected).unwrap_or(false) {
+        // A concurrent replacement may have been moved instead. Never
+        // overwrite either name or discard any entry to repair the conflict.
+        if tx.parent_unchanged()
+            && trash.unchanged()
+            && rename_noreplace(&tx.stage, retained_name, &trash.info, OsStr::new(info_name))
+                .is_ok()
+        {
+            trash.info.sync_all()?;
+            tx.stage.sync_all()?;
+        }
+        tx.marker("80-withdraw-conflict")?;
+        return Err(invalid("withdrawn reservation identity uncertain"));
+    }
+    tx.marker("80-info-withdrawn")
+}
+
 fn publish_fixture(
     tx: &Transaction,
     trash: &FixtureTrash,
@@ -496,12 +560,14 @@ fn publish_fixture(
     intent.sync_all()?;
     tx.stage.sync_all()?;
     let mut info = OpenOptions::new()
+        .read(true)
         .write(true)
         .create_new(true)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
         .open(&info_path)?;
-    info.write_all(trash_info(&tx.original, None)?.as_bytes())?;
+    let expected_info = trash_info(&tx.original, None)?;
+    info.write_all(expected_info.as_bytes())?;
     info.sync_all()?;
     trash.info.sync_all()?;
     tx.marker("50-info-reserved")?;
@@ -513,17 +579,28 @@ fn publish_fixture(
     if !same_file(&tx.initial, &held) || !same_file(&held, &fs::symlink_metadata(&payload)?) {
         return Err(invalid("payload changed after reservation"));
     }
-    // No overwrite, including collision after reservation. An interrupted or
-    // conflicting publication is intentionally not retried or erased here.
-    rename_noreplace(
+    if !reservation_matches(&info, &info_path, expected_info.as_bytes())? {
+        return Err(invalid("reservation changed before publication"));
+    }
+    // A confirmed destination collision leaves the payload staged. Withdraw
+    // only the reservation we still own; preserve all other error states.
+    if let Err(error) = rename_noreplace(
         &tx.stage,
         OsStr::new("payload"),
         &trash.files,
         OsStr::new(name),
-    )?;
+    ) {
+        if error.kind() == io::ErrorKind::AlreadyExists {
+            withdraw_reservation(tx, trash, &info, &info_name, expected_info.as_bytes())?;
+        }
+        return Err(error);
+    }
     trash.files.sync_all()?;
     tx.stage.sync_all()?;
-    if !trash.unchanged() || !same_file(&held, &fs::symlink_metadata(&target)?) {
+    if !trash.unchanged()
+        || !same_file(&held, &fs::symlink_metadata(&target)?)
+        || !reservation_matches(&info, &info_path, expected_info.as_bytes())?
+    {
         return Err(invalid("published identity not confirmed"));
     }
     tx.marker("60-published")
@@ -621,4 +698,86 @@ fn late_publication_collision_never_overwrites_payload() {
         b"original"
     );
     assert!(!tx.stage_path.join("60-published").exists());
+    assert!(!trash.root.join("info/session-1.trashinfo").exists());
+    assert!(tx.stage_path.join("70-withdraw-intent").is_file());
+    assert!(tx.stage_path.join("80-info-withdrawn").is_file());
+    assert_eq!(
+        fs::read_to_string(tx.stage_path.join("withdrawn.trashinfo")).unwrap(),
+        trash_info(&original, None).unwrap()
+    );
+}
+
+#[test]
+fn replaced_reservation_is_not_published_or_withdrawn() {
+    let (_dir, original) = fixture();
+    let tx = Transaction::prepare(&original).unwrap();
+    let trash = FixtureTrash::new(original.parent().unwrap()).unwrap();
+    assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
+    let info = trash.root.join("info/session-1.trashinfo");
+    let displaced = trash.root.join("info/displaced.trashinfo");
+    assert!(publish_fixture(&tx, &trash, "session-1", || {
+        fs::rename(&info, &displaced)?;
+        fs::write(&info, b"foreign metadata")
+    })
+    .is_err());
+    assert_eq!(fs::read(info).unwrap(), b"foreign metadata");
+    assert_eq!(
+        fs::read_to_string(displaced).unwrap(),
+        trash_info(&original, None).unwrap()
+    );
+    assert!(!trash.root.join("files/session-1").exists());
+    assert!(!tx.stage_path.join("70-withdraw-intent").exists());
+    assert_eq!(
+        fs::read(tx.stage_path.join("payload")).unwrap(),
+        b"original"
+    );
+}
+
+#[test]
+fn modified_reservation_is_not_published() {
+    let (_dir, original) = fixture();
+    let tx = Transaction::prepare(&original).unwrap();
+    let trash = FixtureTrash::new(original.parent().unwrap()).unwrap();
+    assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
+    let info = trash.root.join("info/session-1.trashinfo");
+    let altered = trash_info(&original, None)
+        .unwrap()
+        .replace("Path=", "Poth=");
+    assert!(publish_fixture(&tx, &trash, "session-1", || {
+        fs::write(&info, altered.as_bytes())
+    })
+    .is_err());
+    assert_eq!(fs::read_to_string(info).unwrap(), altered);
+    assert!(!trash.root.join("files/session-1").exists());
+    assert_eq!(
+        fs::read(tx.stage_path.join("payload")).unwrap(),
+        b"original"
+    );
+}
+
+#[test]
+fn occupied_withdrawal_name_preserves_all_entries() {
+    let (_dir, original) = fixture();
+    let tx = Transaction::prepare(&original).unwrap();
+    let trash = FixtureTrash::new(original.parent().unwrap()).unwrap();
+    assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
+    let existing = trash.root.join("files/session-1");
+    let retained = tx.stage_path.join("withdrawn.trashinfo");
+    assert!(publish_fixture(&tx, &trash, "session-1", || {
+        fs::write(&retained, b"previous reservation")?;
+        fs::write(&existing, b"late collision")
+    })
+    .is_err());
+    assert_eq!(fs::read(retained).unwrap(), b"previous reservation");
+    assert_eq!(fs::read(existing).unwrap(), b"late collision");
+    assert_eq!(
+        fs::read_to_string(trash.root.join("info/session-1.trashinfo")).unwrap(),
+        trash_info(&original, None).unwrap()
+    );
+    assert_eq!(
+        fs::read(tx.stage_path.join("payload")).unwrap(),
+        b"original"
+    );
+    assert!(tx.stage_path.join("70-withdraw-intent").is_file());
+    assert!(!tx.stage_path.join("80-info-withdrawn").exists());
 }
