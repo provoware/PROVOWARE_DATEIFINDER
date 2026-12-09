@@ -531,3 +531,5 @@ Fehlermeldungen für Dateiaktionen unterscheiden verschwundene Quellen und verwe
 - Negativtests: Hardlink, fehlender Anchor, Elternordnertausch, Ersatzdatei, Symlink, Abbruch, native isolierte GIO-/Journal-Rundreise; Originale und Ersatzdateien bleiben bei abgelehnten Aktionen erhalten. CI erforderlich. RC-02.2 (atomare Pfadoperation nach letzter Prüfung) bleibt P0-Blocker; die Prüfung allein ist keine Race-Freiheitsgarantie. RC-03 und native Datenträgertests bleiben offen.
 
 - RC-02.1 CI-Nachtrag: HEAD a200340, Quality 48323759647 und Hardening 48323759609: Rustfmt FAIL ausschließlich vier assert!-Formatierungen in system_trash.rs; Frontend/Golden PASS. Exakte CI-Formatierung übernommen (keine Semantikänderung). Neue CI erforderlich; RC-02.2 unverändert offen.
+
+- RC-02.1 CI-Nachtrag: HEAD 43d36b1, Quality 48324614979 / Hardening 48324614975: verbliebene assert_eq!-Formatierung laut Rustfmt korrigiert, ohne Semantikänderung. Frontend und Golden PASS; erneute vollständige CI erforderlich.

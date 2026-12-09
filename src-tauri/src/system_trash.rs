@@ -335,6 +335,9 @@ mod tests {
         );
         assert!(!called.get());
         assert_eq!(fs::read(&path).unwrap(), b"replacement");
-        assert_eq!(fs::read(root.join("old/original.txt")).unwrap(), b"original");
+        assert_eq!(
+            fs::read(root.join("old/original.txt")).unwrap(),
+            b"original"
+        );
     }
 }
