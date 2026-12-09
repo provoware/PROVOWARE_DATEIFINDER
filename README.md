@@ -502,3 +502,9 @@ Der Rust-Test `native_trash_and_journal_roundtrip` prüft GIO, Journal und Wiede
 NI-20261208-06 · Die Sortierung neuer Treffer verwendet dieselben Vergleichsfunktionen wie die manuelle Sortierung. Bei Ordneranzahl wird die Rangfolge pro Ergebnis-Batch neu berechnet, da sich die Gruppengrößen ändern können.
 
 Fehlermeldungen für Dateiaktionen unterscheiden verschwundene Quellen und verweigerte Leserechte. Ist die Quelle bereits verschwunden, wird keine temporäre Zieldatei angelegt.
+
+
+## P0 Release-Hardening – RC-01 bis RC-03 (09.12.2026)
+- RC-01: Native GIO-Papierkorb bleibt ohne Löschfallback; automatische Zuordnung/Wiederherstellung derzeit nur für den Benutzerpapierkorb, nicht für externe Datenträger. Datenträgertests offen.
+- RC-02: Pfadbasierter GIO-Aufruf besitzt ein verbleibendes TOCTOU-Fenster nach Identitätsprüfung. Keine automatische Wiederholung; atomare Lösung und native Negativtests bleiben Release-Blocker.
+- RC-03: Journal-Intent synchronisiert zusätzlich den Elternordner des Journalverzeichnisses; Recovery lehnt fremde Eigentümer und mehrfach verlinkte Records ab. Neue isolierte Tests für unterbrochenen Intent und Hardlink. Ein pending-Record autorisiert bewusst keine automatische Wiederherstellung. Physische Crash-/Stromausfalltests und Recovery-UX bleiben offen. CI auf finalem PR-HEAD erforderlich; kein Release-PASS.
