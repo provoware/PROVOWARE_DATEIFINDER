@@ -11,7 +11,7 @@ import { isSearchQueryWithinByteLimit } from "./search-query";
 import { validActionName } from "./file-action-names";
 import { formatExportLine } from "./export-lines";
 import { toggleAllResults } from "./result-selection";
-import { compareResults, folderCounts, isFolderCountSort, type SortMode } from "./result-sort";
+import { isFolderCountSort, mergeSortedResults, sortResults, type SortMode } from "./result-sort";
 import { startResourceMonitor, type ResourceSample } from "./resource-monitor";
 import { installWindowResize, type ResizeDirection } from "./window-resize";
 import { installPreviewSplitter } from "./preview-splitter";
@@ -183,46 +183,6 @@ const initialState: AppState = {
     supportsPickedFiles: false,
   },
 };
-
-function sortResults(items: FileEntry[], mode: SortMode): FileEntry[] {
-  return [...items].sort(compareResults(mode, isFolderCountSort(mode) ? folderCounts(items) : undefined));
-}
-
-function mergeSortedResults(existing: FileEntry[], incoming: FileEntry[], mode: SortMode): FileEntry[] {
-  if (existing.length === 0) return sortResults(incoming, mode);
-  if (incoming.length === 0) return existing;
-  // Folder counts change with each batch; a linear merge would use obsolete ranks.
-  if (isFolderCountSort(mode)) return sortResults([...existing, ...incoming], mode);
-
-  const compare = compareResults(mode);
-  const right = sortResults(incoming, mode);
-  const merged = new Array<FileEntry>(existing.length + right.length);
-  let leftIndex = 0;
-  let rightIndex = 0;
-  let targetIndex = 0;
-
-  while (leftIndex < existing.length && rightIndex < right.length) {
-    const leftItem = existing[leftIndex]!;
-    const rightItem = right[rightIndex]!;
-    if (compare(leftItem, rightItem) <= 0) {
-      merged[targetIndex++] = leftItem;
-      leftIndex += 1;
-    } else {
-      merged[targetIndex++] = rightItem;
-      rightIndex += 1;
-    }
-  }
-  while (leftIndex < existing.length) {
-    merged[targetIndex++] = existing[leftIndex]!;
-    leftIndex += 1;
-  }
-  while (rightIndex < right.length) {
-    merged[targetIndex++] = right[rightIndex]!;
-    rightIndex += 1;
-  }
-
-  return merged;
-}
 
 function isTheme(value: string): value is Theme {
   return value === "cyan" || value === "purple" || value === "green" || value === "orange";

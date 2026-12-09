@@ -2,8 +2,28 @@ import { expect, test } from "@playwright/test";
 import { formatExportLine } from "../../../src/export-lines";
 import { readResultWindowPage, RESULT_WINDOW_PAGE_SIZE, type ResultWindowSource } from "../../../src/result-window-page";
 import { createResultWindowState } from "../../../src/result-window-state";
+import { mergeSortedResults, sortResults, type SortMode } from "../../../src/result-sort";
 
 const themes = ["cyan", "purple", "green", "orange"] as const;
+
+test("incremental sorting keeps result order after a folder count changes", () => {
+  const entry = (displayName: string, folderPath: string, sizeBytes: number) => ({
+    displayName, folderPath, sizeBytes, extension: "pdf", modifiedAt: null,
+    path: `${folderPath}/${displayName}`, pathKey: `${folderPath}/${displayName}`,
+  });
+  const existing = [entry("datei-10.pdf", "/A", 20), entry("datei-3.pdf", "/B", 10)];
+  const incoming = [entry("datei-2.pdf", "/B", 30)];
+  const combined = [...existing, ...incoming];
+  for (const mode of ["name-asc", "name-desc", "size-asc", "size-desc", "count-asc", "count-desc"] satisfies SortMode[]) {
+    const left = sortResults(existing, mode);
+    expect(mergeSortedResults(left, incoming, mode)).toEqual(sortResults(combined, mode));
+  }
+  expect(sortResults(combined, "name-asc").map(row => row.displayName))
+    .toEqual(["datei-2.pdf", "datei-3.pdf", "datei-10.pdf"]);
+  expect(mergeSortedResults(sortResults(existing, "count-desc"), incoming, "count-desc").map(row => row.folderPath))
+    .toEqual(["/B", "/B", "/A"]);
+  expect(existing.map(row => row.displayName)).toEqual(["datei-10.pdf", "datei-3.pdf"]);
+});
 
 test("TXT export preserves ordinary rows and escapes embedded tabs or line breaks", () => {
   expect(formatExportLine({ displayName: "bericht.txt", path: "/home/bericht.txt", sizeBytes: 42 }))

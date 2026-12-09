@@ -492,3 +492,5 @@ NI-20261208-02/07: Aktionsfreigabe aus 5d0a1a4 übernommen und an native Broker-
 09.12.2026 · NI-20261209-10: Live-Statistik-Opt-in 854c748 auf Testkorrektur dc84e37 übertragen; vollständiger zugänglicher Aktualisieren-Buttonname und beide Dokumentationshistorien erhalten. Vorgänger-Gates und eigene CI erforderlich.
 
 Der Rust-Test `native_trash_and_journal_roundtrip` prüft GIO, Journal und Wiederherstellung in einem eigenen Prozess mit temporärem XDG-Papierkorb. Er simuliert zwei gleichnamige Einträge und einen belegten Originalpfad. Die native Wayland-Fensterprüfung und der Papierkorb externer Datenträger sind eigenständige Prüfaufgaben.
+
+NI-20261208-06 · Die Sortierung neuer Treffer verwendet dieselben Vergleichsfunktionen wie die manuelle Sortierung. Bei Ordneranzahl wird die Rangfolge pro Ergebnis-Batch neu berechnet, da sich die Gruppengrößen ändern können.
