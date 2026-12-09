@@ -1325,6 +1325,7 @@ async fn trash_preview_file(
         let candidate = if result.is_ok() && !flag.load(Ordering::Acquire) {
             held.as_ref().and_then(|file| {
                 trash_lookup::locate(&gio::glib::user_data_dir().join("Trash"), &path, file)
+                    .or_else(|| trash_lookup::locate_volume(&path, file))
             })
         } else {
             None
