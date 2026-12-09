@@ -168,7 +168,9 @@ fn cancelled(cancel: &AtomicBool) -> Result<(), String> {
 
 pub(crate) fn source_access_error(error: io::Error) -> String {
     match error.kind() {
-        io::ErrorKind::NotFound => "Die Datei ist nicht mehr vorhanden. Bitte erneut suchen.".into(),
+        io::ErrorKind::NotFound => {
+            "Die Datei ist nicht mehr vorhanden. Bitte erneut suchen.".into()
+        }
         io::ErrorKind::PermissionDenied => {
             "Zugriff auf die Datei verweigert. Bitte die Leserechte prüfen.".into()
         }
