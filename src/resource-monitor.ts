@@ -25,12 +25,14 @@ export function startResourceMonitor(
   panel: HTMLElement,
   sample: () => Promise<ResourceSample | null>,
   visible: () => Promise<boolean>,
-): () => void {
+  initialEnabled = true,
+): { setEnabled(enabled: boolean): void; dispose(): void } {
   const summary = panel.querySelector<HTMLElement>("#resource-summary")!;
   const detail = panel.querySelector<HTMLElement>("#resource-detail")!;
   let timer: number | undefined;
   let running = false;
   let disposed = false;
+  let enabled = initialEnabled;
   let generation = 0;
   let failures = 0;
 
@@ -44,11 +46,11 @@ export function startResourceMonitor(
   };
   const schedule = (delay = 2000) => {
     cancelTimer();
-    if (!disposed && !document.hidden) timer = window.setTimeout(() => void poll(), delay);
+    if (!disposed && enabled && !document.hidden) timer = window.setTimeout(() => void poll(), delay);
   };
   const poll = async () => {
     timer = undefined;
-    if (disposed || document.hidden || running) return;
+    if (disposed || !enabled || document.hidden || running) return;
     running = true;
     const token = generation;
     try {
@@ -87,13 +89,27 @@ export function startResourceMonitor(
     else if (!running) schedule(0);
   };
   document.addEventListener("visibilitychange", visibilityChanged);
-  panel.hidden = false;
-  schedule(0);
-  return () => {
-    disposed = true;
-    generation++;
-    cancelTimer();
-    document.removeEventListener("visibilitychange", visibilityChanged);
-    panel.hidden = true;
+  panel.hidden = !enabled;
+  if (enabled) schedule(0);
+  return {
+    setEnabled(next) {
+      if (disposed || next === enabled) return;
+      enabled = next;
+      generation++;
+      cancelTimer();
+      failures = 0;
+      clear();
+      panel.hidden = !enabled;
+      if (enabled && !running) schedule(0);
+    },
+    dispose() {
+      disposed = true;
+      enabled = false;
+      generation++;
+      cancelTimer();
+      document.removeEventListener("visibilitychange", visibilityChanged);
+      clear();
+      panel.hidden = true;
+    },
   };
 }

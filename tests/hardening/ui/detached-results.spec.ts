@@ -69,6 +69,8 @@ test("detached selection is versioned, acknowledged, and rejects stale coordinat
   await page.goto("/results.html");
   const checkbox = page.getByRole("checkbox", { name: "Auswählen: Datei" });
   await expect(checkbox).not.toBeChecked();
+  await expect(page.locator("#detached-statistics")).toBeHidden();
+  await expect(page.locator("#detached-folders")).toBeHidden();
   await checkbox.click();
   await expect(checkbox).toBeChecked();
   await page.evaluate(() => (window as unknown as { __advanceResultsRevision__: () => void }).__advanceResultsRevision__());
