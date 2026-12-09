@@ -1147,12 +1147,16 @@ fn lock_stage(stage: &File) -> io::Result<()> {
 
 struct RecoveryApproval {
     original: PathBuf,
+    session: String,
     intent: Vec<u8>,
     source_bytes: Vec<u8>,
 }
 
 impl RecoveryApproval {
-    fn capture(tx: &Transaction) -> io::Result<Self> {
+    fn capture(tx: &Transaction, session: &str) -> io::Result<Self> {
+        if !valid_recovery_session(session) {
+            return Err(invalid("invalid approval session"));
+        }
         let intent = read_record(&tx.stage, "00-intent.json", 65536)?
             .ok_or_else(|| invalid("missing approval intent"))?;
         if !tx.parent_unchanged() {
@@ -1168,6 +1172,7 @@ impl RecoveryApproval {
         }
         Ok(Self {
             original: tx.original.clone(),
+            session: session.to_owned(),
             intent,
             source_bytes,
         })
@@ -1225,7 +1230,7 @@ fn recover_staged_copy(
     let stage_path = parent_path.join(".dateifinder-transaction-fixture");
     let stage = private_trash_directory(&stage_path)?;
     lock_stage(&stage)?;
-    if inspect_restart(original, "session-1")? != RestartState::StagedObserved
+    if inspect_restart(original, &approval.session)? != RestartState::StagedObserved
         || read_record(&stage, "00-intent.json", 65536)?.as_deref()
             != Some(approval.intent.as_slice())
     {
@@ -1297,7 +1302,7 @@ fn recover_staged_copy(
 fn active_recovery_requires_confirmation_and_preserves_payload() {
     let (_dir, original) = fixture();
     let tx = Transaction::prepare(&original).unwrap();
-    let approval = RecoveryApproval::capture(&tx).unwrap();
+    let approval = RecoveryApproval::capture(&tx, "session-1").unwrap();
     assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
     let stage = tx.stage_path.clone();
     drop(tx);
@@ -1314,7 +1319,7 @@ fn active_recovery_requires_confirmation_and_preserves_payload() {
 fn active_recovery_refuses_live_transaction_lock() {
     let (_dir, original) = fixture();
     let tx = Transaction::prepare(&original).unwrap();
-    let approval = RecoveryApproval::capture(&tx).unwrap();
+    let approval = RecoveryApproval::capture(&tx, "session-1").unwrap();
     assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
     assert!(recover_staged_copy(&approval, true, || Ok(()), || Ok(())).is_err());
     assert!(!tx.stage_path.join("90-recovery-intent").exists());
@@ -1325,7 +1330,7 @@ fn active_recovery_refuses_live_transaction_lock() {
 fn active_recovery_collision_preserves_all_copies() {
     let (_dir, original) = fixture();
     let tx = Transaction::prepare(&original).unwrap();
-    let approval = RecoveryApproval::capture(&tx).unwrap();
+    let approval = RecoveryApproval::capture(&tx, "session-1").unwrap();
     assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
     let stage = tx.stage_path.clone();
     drop(tx);
@@ -1349,7 +1354,7 @@ fn active_recovery_collision_preserves_all_copies() {
 fn active_recovery_interruption_after_publish_blocks_retry() {
     let (_dir, original) = fixture();
     let tx = Transaction::prepare(&original).unwrap();
-    let approval = RecoveryApproval::capture(&tx).unwrap();
+    let approval = RecoveryApproval::capture(&tx, "session-1").unwrap();
     assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
     let stage = tx.stage_path.clone();
     drop(tx);
@@ -1370,7 +1375,7 @@ fn active_recovery_interruption_after_publish_blocks_retry() {
 fn active_recovery_interruption_before_publish_blocks_retry() {
     let (_dir, original) = fixture();
     let tx = Transaction::prepare(&original).unwrap();
-    let approval = RecoveryApproval::capture(&tx).unwrap();
+    let approval = RecoveryApproval::capture(&tx, "session-1").unwrap();
     assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
     let stage = tx.stage_path.clone();
     drop(tx);
@@ -1390,7 +1395,7 @@ fn active_recovery_interruption_before_publish_blocks_retry() {
 fn active_recovery_refuses_modified_approval_intent() {
     let (_dir, original) = fixture();
     let tx = Transaction::prepare(&original).unwrap();
-    let approval = RecoveryApproval::capture(&tx).unwrap();
+    let approval = RecoveryApproval::capture(&tx, "session-1").unwrap();
     assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
     let stage = tx.stage_path.clone();
     drop(tx);
@@ -1406,7 +1411,7 @@ fn active_recovery_refuses_modified_approval_intent() {
 fn active_recovery_refuses_unconfirmed_staging() {
     let (_dir, original) = fixture();
     let tx = Transaction::prepare(&original).unwrap();
-    let approval = RecoveryApproval::capture(&tx).unwrap();
+    let approval = RecoveryApproval::capture(&tx, "session-1").unwrap();
     assert!(tx.stage(|| {}, || Err(invalid("interrupted"))).is_err());
     let stage = tx.stage_path.clone();
     drop(tx);
@@ -1418,8 +1423,16 @@ fn active_recovery_refuses_unconfirmed_staging() {
 // Separate private approval storage, not a record inside the staging directory.
 // The caller must independently supply the trusted store, original and session.
 // This is still a bounded fixture, not a production authentication mechanism.
-const APPROVAL_MAGIC: &[u8] = b"DFAPP1\0";
+const APPROVAL_MAGIC: &[u8] = b"DFAPP2\0";
 const APPROVAL_INTENT_LIMIT: usize = 65536;
+
+fn valid_recovery_session(session: &str) -> bool {
+    !session.is_empty()
+        && session.len() <= 64
+        && session
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
 
 fn approval_store(store: &Path, original: &Path, session: &str) -> io::Result<File> {
     let parent = original.parent().ok_or_else(|| invalid("missing parent"))?;
@@ -1428,9 +1441,7 @@ fn approval_store(store: &Path, original: &Path, session: &str) -> io::Result<Fi
         || store.canonicalize()? != store
         || store.starts_with(parent)
         || parent.starts_with(store)
-        || session.is_empty()
-        || session.len() > 64
-        || !session.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        || !valid_recovery_session(session)
     {
         return Err(invalid("untrusted approval scope"));
     }
@@ -1443,12 +1454,14 @@ fn persist_approval(tx: &Transaction, store: &Path, session: &str) -> io::Result
     if inspect_restart(&tx.original, session)? != RestartState::OriginalObserved {
         return Err(invalid("approval must precede staging"));
     }
-    let approval = RecoveryApproval::capture(tx)?;
+    let approval = RecoveryApproval::capture(tx, session)?;
     if approval.intent.len() > APPROVAL_INTENT_LIMIT {
         return Err(invalid("approval intent too large"));
     }
     let mut record = Vec::new();
     record.extend_from_slice(APPROVAL_MAGIC);
+    record.push(approval.session.len() as u8);
+    record.extend_from_slice(approval.session.as_bytes());
     record.extend_from_slice(&(approval.intent.len() as u32).to_le_bytes());
     record.extend_from_slice(&approval.intent);
     record.extend_from_slice(&approval.source_bytes);
@@ -1459,19 +1472,19 @@ fn persist_approval(tx: &Transaction, store: &Path, session: &str) -> io::Result
     Ok(())
 }
 
-fn load_approval(
-    store: &Path,
-    original: &Path,
-    session: &str,
-) -> io::Result<RecoveryApproval> {
+fn load_approval(store: &Path, original: &Path, session: &str) -> io::Result<RecoveryApproval> {
     let directory = approval_store(store, original, session)?;
     lock_stage(&directory)?;
-    let cap = APPROVAL_MAGIC.len() + 4 + APPROVAL_INTENT_LIMIT + RECOVERY_FIXTURE_LIMIT as usize;
+    let cap = APPROVAL_MAGIC.len() + 1 + 64 + 4 + APPROVAL_INTENT_LIMIT + RECOVERY_FIXTURE_LIMIT as usize;
     let record = read_record(&directory, &format!("{session}.approval"), cap)?
         .ok_or_else(|| invalid("missing approval"))?;
     let body = record
         .strip_prefix(APPROVAL_MAGIC)
         .ok_or_else(|| invalid("unknown approval format"))?;
+    let body = body
+        .strip_prefix(&[session.len() as u8])
+        .and_then(|bytes| bytes.strip_prefix(session.as_bytes()))
+        .ok_or_else(|| invalid("approval session mismatch"))?;
     let length = body.get(..4).ok_or_else(|| invalid("truncated approval"))?;
     let length = u32::from_le_bytes(length.try_into().map_err(io::Error::other)?) as usize;
     if length == 0 || length > APPROVAL_INTENT_LIMIT || body.len() < 4 + length {
@@ -1491,6 +1504,7 @@ fn load_approval(
     }
     Ok(RecoveryApproval {
         original: original.to_owned(),
+        session: session.to_owned(),
         intent: intent.to_vec(),
         source_bytes: source_bytes.to_vec(),
     })
@@ -1498,7 +1512,11 @@ fn load_approval(
 
 fn private_fixture_dir(path: &Path) -> io::Result<()> {
     fs::DirBuilder::new().mode(0o700).create(path)?;
-    open_directory(path.parent().ok_or_else(|| invalid("missing fixture parent"))?)?.sync_all()
+    open_directory(
+        path.parent()
+            .ok_or_else(|| invalid("missing fixture parent"))?,
+    )?
+    .sync_all()
 }
 
 // The child writes only newly created fixture data in exclusive directories.
@@ -1604,7 +1622,11 @@ fn persistent_approval_refuses_symlink_hardlink_and_oversized_record() {
     fs::hard_link(&record, &hardlink).unwrap();
     assert!(load_approval(&store_path, &original, "one").is_err());
     fs::remove_file(hardlink).unwrap();
-    fs::write(&record, vec![0; RECOVERY_FIXTURE_LIMIT as usize + 65548]).unwrap();
+    fs::write(
+        &record,
+        vec![0; RECOVERY_FIXTURE_LIMIT as usize + APPROVAL_INTENT_LIMIT + 128],
+    )
+    .unwrap();
     assert!(load_approval(&store_path, &original, "one").is_err());
     fs::write(&record, APPROVAL_MAGIC).unwrap();
     assert!(load_approval(&store_path, &original, "one").is_err());
@@ -1636,7 +1658,10 @@ fn persistent_approval_detects_changed_payload_bytes() {
     ];
     let name = CString::new(payload.as_os_str().as_bytes()).unwrap();
     // SAFETY: name and times remain valid for this syscall on a fixture file.
-    assert_eq!(unsafe { libc::utimensat(libc::AT_FDCWD, name.as_ptr(), times.as_ptr(), 0) }, 0);
+    assert_eq!(
+        unsafe { libc::utimensat(libc::AT_FDCWD, name.as_ptr(), times.as_ptr(), 0) },
+        0
+    );
     let approval = load_approval(&store_path, &original, "one").unwrap();
     assert_eq!(
         inspect_restart(&original, "one").unwrap(),
@@ -1646,4 +1671,29 @@ fn persistent_approval_detects_changed_payload_bytes() {
     assert!(!original.exists());
     assert!(!stage.join("90-recovery-intent").exists());
     assert_eq!(fs::read(payload).unwrap(), b"modified");
+}
+
+#[test]
+fn persistent_approval_refuses_renamed_session_record() {
+    let (_dir, original) = fixture();
+    let store = tempfile::tempdir().unwrap();
+    let store_path = store.path().canonicalize().unwrap();
+    let tx = Transaction::prepare(&original).unwrap();
+    persist_approval(&tx, &store_path, "one").unwrap();
+    assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
+    let stage = tx.stage_path.clone();
+    drop(tx);
+    fs::copy(
+        store_path.join("one.approval"),
+        store_path.join("two.approval"),
+    )
+    .unwrap();
+    assert!(load_approval(&store_path, &original, "two").is_err());
+    let approval = load_approval(&store_path, &original, "one").unwrap();
+    assert_eq!(approval.session, "one");
+    assert!(!stage.join("90-recovery-intent").exists());
+    assert!(!original.exists());
+    recover_staged_copy(&approval, true, || Ok(()), || Ok(())).unwrap();
+    assert_eq!(fs::read(&original).unwrap(), b"original");
+    assert_eq!(fs::read(stage.join("payload")).unwrap(), b"original");
 }
