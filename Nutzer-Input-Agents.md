@@ -19,3 +19,6 @@ Quelle: Nutzerauftrag im Chat (19:30). Alle Anforderungen vor finaler Nutzer-End
 ### NI-20261209-10 – Live-Statistiken nur nach Aktivierung
 Quelle: Nutzerauftrag im Chat 09.12.2026: „livestatistiken nur bei aktivierung unter einstellungen aktivieren, sonst deaktiv.“
 - Standard aus; explizite Aktivierung in Einstellungen, lokal speichern. Keine Statistikaggregation, Ordnergruppen oder Ressourcenabfragen im ausgeschalteten Zustand. Normale Trefferzahl und Suchfortschritt bleiben sichtbar. In beiden Fenstern ausblenden; vorhandene Filter zurücksetzen. Verknüpft NI-20261208-02/-05.
+
+### NI-20261209-11 – Dateivorschau und Aktionsgrenzen
+Quelle: Nutzerauftrag im Chat 09.12.2026 15:02. Strg+Mausrad für die rechte Dateivorschau; lokale Audio-/Videowiedergabe passend zum angezeigten Treffer; Vorschauaktionen ausschließlich für die sichtbare Datei, Listenaktionen für Häkchenauswahl. Verknüpft NI-20261208-07/-08. Keine endgültige Löschung.

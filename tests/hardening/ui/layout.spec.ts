@@ -129,6 +129,25 @@ async function installSearchAdapter(
       async pickDirectory() {
         return { path: "/test/Dokumente", pathKey: "test-root" };
       },
+      async previewMedia() {
+        // 1 second of silence, 8 kHz, unsigned 8-bit PCM WAV.
+        const bytes = new Uint8Array(8044);
+        const view = new DataView(bytes.buffer);
+        bytes.set(new TextEncoder().encode("RIFF"), 0);
+        view.setUint32(4, bytes.length - 8, true);
+        bytes.set(new TextEncoder().encode("WAVEfmt "), 8);
+        view.setUint32(16, 16, true);
+        view.setUint16(20, 1, true);
+        view.setUint16(22, 1, true);
+        view.setUint32(24, 8000, true);
+        view.setUint32(28, 8000, true);
+        view.setUint16(32, 1, true);
+        view.setUint16(34, 8, true);
+        bytes.set(new TextEncoder().encode("data"), 36);
+        view.setUint32(40, 8000, true);
+        bytes.fill(128, 44);
+        return bytes.buffer;
+      },
       async previewText() {
         runtime.__previewRequests = (runtime.__previewRequests ?? 0) + 1;
         return previewContent;
@@ -935,7 +954,7 @@ for (const action of ["copy", "move"] as const) {
     expect(request).toMatchObject({ action, rootPathKey: "test-root", pathKeys: ["invoice-key-1"], expectedIdentities: ["identity-1"] });
     await expect(page.locator("#file-action-start")).toBeDisabled();
     await page.locator("#file-action-cancel").click();
-    await expect(page.locator("#selection-summary")).toHaveText("1 Datei ausgewählt.");
+    await expect(page.locator("#selection-summary")).toHaveText(action === "copy" ? "2 Dateien ausgewählt." : "1 Datei ausgewählt.");
     await expect(page.locator(".result-row")).toHaveCount(action === "move" ? 1 : 2);
   });
 }
@@ -1334,4 +1353,39 @@ test("live statistics default off and rebuild current results only after opt-in"
   await expect(page.locator("#insights-panel")).toBeHidden();
   await expect(page.locator("#insights-legend li")).toHaveCount(0);
   await expect(page.locator(".result-row")).toHaveCount(6);
+});
+
+test("preview zoom is local, bounded and resets when a different file is shown", async ({ page }) => {
+  await installSearchAdapter(page, { itemCount: 2, names: ["a.txt", "b.txt"], extensions: ["txt", "txt"] });
+  await searchImageFixtures(page);
+  await page.locator(".result-row").nth(0).click();
+  const preview = page.locator("#text-preview");
+  await expect(preview).toBeVisible();
+  const before = await preview.evaluate(el => getComputedStyle(el).fontSize);
+  await preview.dispatchEvent("wheel", { ctrlKey: true, deltaY: -120, bubbles: true, cancelable: true });
+  await expect.poll(() => preview.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThan(parseFloat(before));
+  await page.locator(".result-row").nth(1).click();
+  await expect.poll(() => preview.evaluate(el => getComputedStyle(el).fontSize)).toBe(before);
+});
+
+test("local audio is loaded without autoplay and cleared on another file", async ({ page }) => {
+  await installSearchAdapter(page, { itemCount: 2, names: ["a.wav", "b.pdf"], kinds: ["audio", "document"], extensions: ["wav", "pdf"] });
+  await searchImageFixtures(page);
+  await page.locator(".result-row").nth(0).click();
+  const audio = page.locator("#audio-preview");
+  await expect(audio).toBeVisible();
+  await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.readyState)).toBeGreaterThan(0);
+  expect(await audio.evaluate((el: HTMLAudioElement) => el.paused)).toBe(true);
+  await page.locator(".result-row").nth(1).click();
+  await expect(audio).toBeHidden();
+  await expect(audio).not.toHaveAttribute("src", /.+/);
+});
+
+test("oversized video offers the system player instead of loading a buffer", async ({ page }) => {
+  await installSearchAdapter(page, { itemCount: 1, names: ["a.mp4"], extensions: ["mp4"], sizes: [17 * 1024 * 1024] });
+  await searchImageFixtures(page);
+  await page.locator(".result-row").click();
+  await expect(page.locator("#media-preview-status")).toContainText("16 MiB");
+  await expect(page.locator("#video-preview")).toBeHidden();
+  await expect(page.locator("#media-preview-open")).toBeVisible();
 });
