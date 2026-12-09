@@ -5,7 +5,7 @@ use std::{
     collections::HashSet,
     ffi::OsString,
     fs::{self, File, Metadata, OpenOptions},
-    io::{Read, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command},
     sync::atomic::{AtomicBool, Ordering},
@@ -166,9 +166,18 @@ fn cancelled(cancel: &AtomicBool) -> Result<(), String> {
     }
 }
 
+pub(crate) fn source_access_error(error: io::Error) -> String {
+    match error.kind() {
+        io::ErrorKind::NotFound => "Die Datei ist nicht mehr vorhanden. Bitte erneut suchen.".into(),
+        io::ErrorKind::PermissionDenied => {
+            "Zugriff auf die Datei verweigert. Bitte die Leserechte prüfen.".into()
+        }
+        _ => format!("Die Datei ist nicht zugreifbar: {error}"),
+    }
+}
+
 fn compare_contents(source: &Path, copy: &Path, cancel: &AtomicBool) -> Result<bool, String> {
-    let mut original =
-        File::open(source).map_err(|error| format!("Quelle nicht lesbar: {error}"))?;
+    let mut original = File::open(source).map_err(source_access_error)?;
     let mut target = File::open(copy).map_err(|error| format!("Ziel nicht lesbar: {error}"))?;
     let mut left = [0u8; COPY_BUFFER_BYTES];
     let mut right = [0u8; COPY_BUFFER_BYTES];
@@ -200,7 +209,7 @@ fn copy_to_stage(
     cancel: &AtomicBool,
     mut on_bytes: impl FnMut(u64),
 ) -> Result<(), String> {
-    let mut reader = File::open(source).map_err(|error| format!("Quelle nicht lesbar: {error}"))?;
+    let mut reader = File::open(source).map_err(source_access_error)?;
     let mut writer = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -300,21 +309,18 @@ pub(crate) fn preflight_sources(
         // Vor der Kanonisierung prüfen: sonst sieht ein interner Symlink
         // nach dem Auflösen wie eine reguläre Datei im freigegebenen Ordner aus.
         let original_type = fs::symlink_metadata(source)
-            .map_err(|error| format!("Datei fehlt: {error}"))?
+            .map_err(source_access_error)?
             .file_type();
         if original_type.is_symlink() {
             return Err(
                 "Verknüpfungen und besondere Dateitypen können nicht verarbeitet werden.".into(),
             );
         }
-        let path = source
-            .canonicalize()
-            .map_err(|error| format!("Datei fehlt: {error}"))?;
-        if !path.starts_with(&canonical_root) || !path.is_file() {
+        let path = source.canonicalize().map_err(source_access_error)?;
+        if !path.starts_with(&canonical_root) {
             return Err("Mindestens eine Datei liegt außerhalb des freigegebenen Suchorts.".into());
         }
-        let metadata = fs::symlink_metadata(&path)
-            .map_err(|error| format!("Quelldatei nicht prüfbar: {error}"))?;
+        let metadata = fs::symlink_metadata(&path).map_err(source_access_error)?;
         if !metadata.is_file() || metadata.file_type().is_symlink() {
             return Err(
                 "Verknüpfungen und besondere Dateitypen können nicht verarbeitet werden.".into(),
@@ -897,6 +903,32 @@ mod tests {
         assert!(result.is_err());
         fs::remove_dir_all(root).expect("cleanup root");
         fs::remove_dir_all(outside).expect("cleanup outside");
+    }
+
+    #[test]
+    fn vanished_source_fails_before_creating_staging_file() {
+        let root = fixture();
+        let source = root.join("removed.txt");
+        let stage = root.join("temporary-copy");
+        fs::write(&source, b"test fixture").unwrap();
+        assert!(preflight_sources(&root, std::slice::from_ref(&source)).is_ok());
+        fs::remove_file(&source).unwrap();
+        let error = copy_to_stage(&source, &stage, &AtomicBool::new(false), |_| {}).unwrap_err();
+        assert_eq!(
+            error,
+            "Die Datei ist nicht mehr vorhanden. Bitte erneut suchen."
+        );
+        assert!(!stage.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn permission_denial_in_source_path_has_a_distinct_message() {
+        let error = source_access_error(io::Error::from(io::ErrorKind::PermissionDenied));
+        assert_eq!(
+            error,
+            "Zugriff auf die Datei verweigert. Bitte die Leserechte prüfen."
+        );
     }
 
     #[test]

@@ -496,3 +496,5 @@ NI-20261208-02/07: Aktionsfreigabe aus 5d0a1a4 übernommen und an native Broker-
 Der Rust-Test `native_trash_and_journal_roundtrip` prüft GIO, Journal und Wiederherstellung in einem eigenen Prozess mit temporärem XDG-Papierkorb. Er simuliert zwei gleichnamige Einträge und einen belegten Originalpfad. Die native Wayland-Fensterprüfung und der Papierkorb externer Datenträger sind eigenständige Prüfaufgaben.
 
 NI-20261208-06 · Die Sortierung neuer Treffer verwendet dieselben Vergleichsfunktionen wie die manuelle Sortierung. Bei Ordneranzahl wird die Rangfolge pro Ergebnis-Batch neu berechnet, da sich die Gruppengrößen ändern können.
+
+Fehlermeldungen für Dateiaktionen unterscheiden verschwundene Quellen und verweigerte Leserechte. Ist die Quelle bereits verschwunden, wird keine temporäre Zieldatei angelegt.

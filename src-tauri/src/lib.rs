@@ -503,7 +503,7 @@ fn canonical_child(root: &Path, child: &Path) -> Result<PathBuf, String> {
         .map_err(|error| format!("Suchort ist nicht verfügbar: {error}"))?;
     let child = child
         .canonicalize()
-        .map_err(|error| format!("Datei ist nicht verfügbar: {error}"))?;
+        .map_err(file_actions::source_access_error)?;
     if !child.starts_with(&root) {
         return Err("Die Datei liegt außerhalb des freigegebenen Suchorts.".into());
     }
@@ -1489,15 +1489,18 @@ fn validated_allowed_file(
     // Die kanonische Pfadprüfung allein würde einen Link auf eine andere
     // Datei innerhalb des Suchorts als gültige Datei akzeptieren.
     if fs::symlink_metadata(&file)
-        .map_err(|error| format!("Datei ist nicht verfügbar: {error}"))?
+        .map_err(file_actions::source_access_error)?
         .file_type()
         .is_symlink()
     {
         return Err("Symbolische Verknüpfungen können nicht als Dateien verwendet werden.".into());
     }
     let validated = canonical_child(&root, &file)?;
-    if !validated.is_file() {
-        return Err("Die ausgewählte Datei ist nicht mehr vorhanden.".into());
+    if !fs::symlink_metadata(&validated)
+        .map_err(file_actions::source_access_error)?
+        .is_file()
+    {
+        return Err("Die Auswahl verweist nicht auf eine reguläre Datei.".into());
     }
     Ok(validated)
 }
