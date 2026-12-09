@@ -1322,7 +1322,10 @@ async fn trash_preview_file(
         )?;
         let held = trash_lookup::hold_source(&path, &expected);
         let result = system_trash::trash_one(&root, &path, &expected, &flag);
-        let candidate = if result.is_ok() && !flag.load(Ordering::Acquire) {
+        let candidate = if result.is_ok()
+            && !flag.load(Ordering::Acquire)
+            && journal.recovery_anchor_matches()
+        {
             held.as_ref().and_then(|file| {
                 trash_lookup::locate(&gio::glib::user_data_dir().join("Trash"), &path, file)
                     .or_else(|| trash_lookup::locate_volume(&path, file))
@@ -1330,7 +1333,7 @@ async fn trash_preview_file(
         } else {
             None
         };
-        let recovery_available = candidate.is_some();
+        let recovery_available = candidate.is_some() && journal.recovery_anchor_matches();
         let journal_result = journal.finish(result.is_ok(), candidate);
         let _guard = guard;
         match (result, journal_result) {
