@@ -1475,7 +1475,8 @@ fn persist_approval(tx: &Transaction, store: &Path, session: &str) -> io::Result
 fn load_approval(store: &Path, original: &Path, session: &str) -> io::Result<RecoveryApproval> {
     let directory = approval_store(store, original, session)?;
     lock_stage(&directory)?;
-    let cap = APPROVAL_MAGIC.len() + 1 + 64 + 4 + APPROVAL_INTENT_LIMIT + RECOVERY_FIXTURE_LIMIT as usize;
+    let cap =
+        APPROVAL_MAGIC.len() + 1 + 64 + 4 + APPROVAL_INTENT_LIMIT + RECOVERY_FIXTURE_LIMIT as usize;
     let record = read_record(&directory, &format!("{session}.approval"), cap)?
         .ok_or_else(|| invalid("missing approval"))?;
     let body = record
