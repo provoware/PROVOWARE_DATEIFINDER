@@ -20,3 +20,11 @@ tauri = { version = "=2.13.0", features = [] }
 tauri-plugin-dialog = "=2.9.0"
 tauri-plugin-opener = "=2.7.3"
 tauri-plugin-store = "=2.5.1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Already locked transitively; use native non-blocking/no-follow open flags.
+libc = "=0.2.189"
+# Already locked transitively; private anonymous cache file.
+tempfile = "=3.27.0"
+# Existing GTK/GIO dependency, used only for the native trash operation.
+gio = "=0.22.11"

@@ -5,7 +5,7 @@ use std::{
     collections::HashSet,
     ffi::OsString,
     fs::{self, File, Metadata, OpenOptions},
-    io::{Read, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command},
     sync::atomic::{AtomicBool, Ordering},
@@ -42,6 +42,7 @@ pub(crate) struct ActionOutcome {
 }
 
 pub(crate) struct ActionOptions<'a> {
+    pub expected_identities: Option<&'a [Option<String>]>,
     pub kind: ActionKind,
     pub archive_name: Option<&'a str>,
     pub session_id: &'a str,
@@ -165,9 +166,20 @@ fn cancelled(cancel: &AtomicBool) -> Result<(), String> {
     }
 }
 
+pub(crate) fn source_access_error(error: io::Error) -> String {
+    match error.kind() {
+        io::ErrorKind::NotFound => {
+            "Die Datei ist nicht mehr vorhanden. Bitte erneut suchen.".into()
+        }
+        io::ErrorKind::PermissionDenied => {
+            "Zugriff auf die Datei verweigert. Bitte die Leserechte prüfen.".into()
+        }
+        _ => format!("Die Datei ist nicht zugreifbar: {error}"),
+    }
+}
+
 fn compare_contents(source: &Path, copy: &Path, cancel: &AtomicBool) -> Result<bool, String> {
-    let mut original =
-        File::open(source).map_err(|error| format!("Quelle nicht lesbar: {error}"))?;
+    let mut original = File::open(source).map_err(source_access_error)?;
     let mut target = File::open(copy).map_err(|error| format!("Ziel nicht lesbar: {error}"))?;
     let mut left = [0u8; COPY_BUFFER_BYTES];
     let mut right = [0u8; COPY_BUFFER_BYTES];
@@ -199,7 +211,7 @@ fn copy_to_stage(
     cancel: &AtomicBool,
     mut on_bytes: impl FnMut(u64),
 ) -> Result<(), String> {
-    let mut reader = File::open(source).map_err(|error| format!("Quelle nicht lesbar: {error}"))?;
+    let mut reader = File::open(source).map_err(source_access_error)?;
     let mut writer = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -244,6 +256,43 @@ fn same_file_identity(before: &Metadata, after: &Metadata) -> bool {
     before.len() == after.len() && before.modified().ok() == after.modified().ok()
 }
 
+// Lossless Unix identity string. Do not send 64-bit inode/device numbers as
+// JavaScript numbers, which may silently round them. This is not authorization.
+#[cfg(unix)]
+pub(crate) fn source_identity(metadata: &Metadata) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    Some(format!(
+        "{:x}:{:x}:{:x}:{:x}:{:x}:{:x}:{:x}",
+        metadata.dev(),
+        metadata.ino(),
+        metadata.len(),
+        metadata.mtime(),
+        metadata.mtime_nsec(),
+        metadata.ctime(),
+        metadata.ctime_nsec()
+    ))
+}
+
+#[cfg(not(unix))]
+pub(crate) fn source_identity(_metadata: &Metadata) -> Option<String> {
+    None
+}
+
+pub(crate) fn verify_expected_identities(
+    verified: &[(PathBuf, OsString, Metadata)],
+    expected: &[Option<String>],
+) -> Result<(), String> {
+    if expected.len() != verified.len() {
+        return Err("Dateiidentitäten fehlen. Bitte die Suche erneut starten.".into());
+    }
+    for ((_, _, metadata), identity) in verified.iter().zip(expected) {
+        if &source_identity(metadata) != identity {
+            return Err("Eine Datei wurde seit der Suche verändert oder ausgetauscht.".into());
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn preflight_sources(
     root: &Path,
     sources: &[PathBuf],
@@ -262,21 +311,18 @@ pub(crate) fn preflight_sources(
         // Vor der Kanonisierung prüfen: sonst sieht ein interner Symlink
         // nach dem Auflösen wie eine reguläre Datei im freigegebenen Ordner aus.
         let original_type = fs::symlink_metadata(source)
-            .map_err(|error| format!("Datei fehlt: {error}"))?
+            .map_err(source_access_error)?
             .file_type();
         if original_type.is_symlink() {
             return Err(
                 "Verknüpfungen und besondere Dateitypen können nicht verarbeitet werden.".into(),
             );
         }
-        let path = source
-            .canonicalize()
-            .map_err(|error| format!("Datei fehlt: {error}"))?;
-        if !path.starts_with(&canonical_root) || !path.is_file() {
+        let path = source.canonicalize().map_err(source_access_error)?;
+        if !path.starts_with(&canonical_root) {
             return Err("Mindestens eine Datei liegt außerhalb des freigegebenen Suchorts.".into());
         }
-        let metadata = fs::symlink_metadata(&path)
-            .map_err(|error| format!("Quelldatei nicht prüfbar: {error}"))?;
+        let metadata = fs::symlink_metadata(&path).map_err(source_access_error)?;
         if !metadata.is_file() || metadata.file_type().is_symlink() {
             return Err(
                 "Verknüpfungen und besondere Dateitypen können nicht verarbeitet werden.".into(),
@@ -512,6 +558,9 @@ where
     }
     cancelled(cancel)?;
     let verified = preflight_sources(root, sources)?;
+    if let Some(expected) = options.expected_identities {
+        verify_expected_identities(&verified, expected)?;
+    }
     let destination = destination
         .canonicalize()
         .map_err(|error| format!("Zielordner fehlt: {error}"))?;
@@ -604,6 +653,7 @@ mod tests {
             std::slice::from_ref(&source),
             &dest,
             ActionOptions {
+                expected_identities: None,
                 kind: ActionKind::Copy,
                 archive_name: None,
                 session_id: "test-copy",
@@ -633,6 +683,7 @@ mod tests {
             std::slice::from_ref(&source),
             &dest,
             ActionOptions {
+                expected_identities: None,
                 kind: ActionKind::Move,
                 archive_name: None,
                 session_id: "test-move",
@@ -662,6 +713,7 @@ mod tests {
             std::slice::from_ref(&source),
             &dest,
             ActionOptions {
+                expected_identities: None,
                 kind: ActionKind::Move,
                 archive_name: None,
                 session_id: "test-collision"
@@ -681,6 +733,7 @@ mod tests {
             std::slice::from_ref(&source),
             &dest,
             ActionOptions {
+                expected_identities: None,
                 kind: ActionKind::Copy,
                 archive_name: None,
                 session_id: "test-cancel"
@@ -708,6 +761,7 @@ mod tests {
             &[first.clone(), second.clone()],
             &dest,
             ActionOptions {
+                expected_identities: None,
                 kind: ActionKind::Move,
                 archive_name: None,
                 session_id: "partial",
@@ -749,6 +803,7 @@ mod tests {
             &[first.clone(), second.clone()],
             &dest,
             ActionOptions {
+                expected_identities: None,
                 kind: ActionKind::Copy,
                 archive_name: None,
                 session_id: "duplicate",
@@ -777,6 +832,7 @@ mod tests {
             std::slice::from_ref(&source),
             &dest,
             ActionOptions {
+                expected_identities: None,
                 kind: ActionKind::Zip,
                 archive_name: Some("auswahl.zip"),
                 session_id: "test-zip",
@@ -838,6 +894,7 @@ mod tests {
             &[source],
             &root,
             ActionOptions {
+                expected_identities: None,
                 kind: ActionKind::Copy,
                 archive_name: None,
                 session_id: "test-escape",
@@ -848,6 +905,32 @@ mod tests {
         assert!(result.is_err());
         fs::remove_dir_all(root).expect("cleanup root");
         fs::remove_dir_all(outside).expect("cleanup outside");
+    }
+
+    #[test]
+    fn vanished_source_fails_before_creating_staging_file() {
+        let root = fixture();
+        let source = root.join("removed.txt");
+        let stage = root.join("temporary-copy");
+        fs::write(&source, b"test fixture").unwrap();
+        assert!(preflight_sources(&root, std::slice::from_ref(&source)).is_ok());
+        fs::remove_file(&source).unwrap();
+        let error = copy_to_stage(&source, &stage, &AtomicBool::new(false), |_| {}).unwrap_err();
+        assert_eq!(
+            error,
+            "Die Datei ist nicht mehr vorhanden. Bitte erneut suchen."
+        );
+        assert!(!stage.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn permission_denial_in_source_path_has_a_distinct_message() {
+        let error = source_access_error(io::Error::from(io::ErrorKind::PermissionDenied));
+        assert_eq!(
+            error,
+            "Zugriff auf die Datei verweigert. Bitte die Leserechte prüfen."
+        );
     }
 
     #[test]
@@ -883,6 +966,7 @@ mod tests {
             std::slice::from_ref(&source),
             &dest,
             ActionOptions {
+                expected_identities: None,
                 kind: ActionKind::Move,
                 archive_name: None,
                 session_id: "source-change",
@@ -920,6 +1004,7 @@ mod tests {
             std::slice::from_ref(&source),
             &dest,
             ActionOptions {
+                expected_identities: None,
                 kind: ActionKind::Move,
                 archive_name: None,
                 session_id: "collision-race",
@@ -953,6 +1038,7 @@ mod tests {
         let stale = dest.join(".dateifinder-retry-0.tmp");
         fs::write(&stale, "Vorhandene Zwischenablage").expect("old stage");
         let options = || ActionOptions {
+            expected_identities: None,
             kind: ActionKind::Copy,
             archive_name: None,
             session_id: "retry",
@@ -1011,6 +1097,7 @@ mod tests {
             &[first, second],
             &dest,
             ActionOptions {
+                expected_identities: None,
                 kind: ActionKind::Copy,
                 archive_name: None,
                 session_id: "byte-progress",
@@ -1051,5 +1138,38 @@ mod tests {
             b"Originaldaten"
         );
         fs::remove_dir_all(root).expect("cleanup fixture");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn search_identity_rejects_replaced_source_before_any_transfer() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("root");
+        let target = directory.path().join("target");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&target).unwrap();
+        let source = root.join("source.txt");
+        fs::write(&source, b"old").unwrap();
+        let old_handle = File::open(&source).unwrap();
+        let expected = vec![source_identity(&old_handle.metadata().unwrap())];
+        let replacement = root.join("replacement.txt");
+        fs::write(&replacement, b"new").unwrap();
+        fs::rename(&replacement, &source).unwrap();
+        let outcome = perform_file_action(
+            &root,
+            std::slice::from_ref(&source),
+            &target,
+            ActionOptions {
+                expected_identities: Some(&expected),
+                kind: ActionKind::Move,
+                archive_name: None,
+                session_id: "identity-test",
+            },
+            &AtomicBool::new(false),
+            |_, _, _, _, _| {},
+        );
+        assert!(outcome.is_err());
+        assert_eq!(fs::read(&source).unwrap(), b"new");
+        assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
     }
 }

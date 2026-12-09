@@ -250,3 +250,71 @@ test("file-action names reject invisible bidi and layout controls", () => {
   }
   assert.equal(validActionName("Büro 🧑‍💻.zip"), true);
 });
+
+
+test("all application commands require explicit main-window capabilities", async () => {
+  const build = await readFile("src-tauri/build.rs", "utf8");
+  const handler = rust.match(/generate_handler!\[([\s\S]*?)\]/u)?.[1];
+  assert.ok(handler, "registered command list exists");
+  const commands = handler.split(",").map((command) => command.trim()).filter(Boolean).sort();
+  const manifest = build.match(/\.commands\(&\[([\s\S]*?)\]\)/u)?.[1];
+  assert.ok(manifest, "explicit AppManifest exists");
+  assert.match(build, /\.app_manifest\(/u);
+  const declared = [...manifest.matchAll(/"([a-z_]+)"/gu)].map((match) => match[1]).sort();
+  assert.deepEqual(declared, commands);
+  assert.equal(new Set(declared).size, commands.length);
+  const expected = commands.map((command) => "allow-" + command.replaceAll("_", "-")).sort();
+  for (const path of ["src-tauri/capabilities/desktop.json", "src-tauri/capabilities/mobile.json"]) {
+    const capability = JSON.parse(await readFile(path, "utf8"));
+    assert.deepEqual(capability.windows, ["main"]);
+    assert.equal(capability.remote, undefined);
+    assert.equal(capability.webviews, undefined);
+    const allowed = expected.filter((permission) => !["allow-request-results-page", "allow-request-results-selection", "allow-request-results-action"].includes(permission) && (!path.endsWith("/mobile.json") || !["allow-open-results-window", "allow-respond-results-page"].includes(permission)));
+    assert.deepEqual(capability.permissions.filter((permission) => typeof permission === "string" && permission.startsWith("allow-")).sort(), allowed);
+  }
+  const enabled = JSON.parse(tauriConfig).app.security.capabilities;
+  assert.ok(enabled.includes("desktop-main"));
+  assert.ok(enabled.includes("mobile-main"));
+});
+
+
+test("detached window shell has fixed identity and bounded page/selection IPC permissions", async () => {
+  const page = await readFile("results.html", "utf8");
+  const vite = await readFile("vite.config.ts", "utf8");
+  assert.match(rust, /async fn open_results_window\(window: tauri::WebviewWindow\)/u);
+  assert.match(rust, /window\.label\(\) != "main"/u);
+  assert.match(rust, /get_webview_window\("results"\)/u);
+  assert.match(rust, /tauri::WebviewUrl::App\("results\.html"\.into\(\)\)/u);
+  assert.match(vite, /results: "results\.html"/u);
+  assert.match(page, /Noch nicht verbunden/u);
+  assert.match(page, /<script type="module" src="\/src\/result-window-view\.ts"><\/script>/u);
+  const view = await readFile("src/result-window-view.ts", "utf8");
+  assert.match(view, /invoke\("request_results_page", \{ offset \}\)/u);
+  assert.match(view, /invoke\("request_results_page", \{ offset, chartFilter \}\)/u);
+  assert.doesNotMatch(view, /innerHTML|insertAdjacentHTML|pathKey|fileIdentity/u);
+  assert.deepEqual(JSON.parse(tauriConfig).app.security.capabilities.sort(), ["desktop-main", "desktop-results", "mobile-main"]);
+  const secondary = JSON.parse(await readFile("src-tauri/capabilities/results.json", "utf8"));
+  assert.deepEqual(secondary.windows, ["results"]);
+  assert.deepEqual(secondary.permissions, ["allow-request-results-page", "allow-request-results-selection", "allow-request-results-action"]);
+  assert.match(view, /invoke\("request_results_action", \{ offset, action \}\)/u);
+  assert.match(frontend, /resolveDetachedAction\(detachedActionContext\(\), payload\.action\)/u);
+  assert.match(frontend, /showFileAction\(action\.kind, action\.previewOnly\)/u);
+  assert.match(view, /invoke\("request_results_selection", \{ offset, selection \}\)/u);
+  assert.match(frontend, /resolveResultWindowSelection\(/u);
+  assert.equal(secondary.remote, undefined);
+  assert.equal(secondary.webviews, undefined);
+  assert.match(rust, /window\.label\(\) != "results" \|\| offset > 20_000/u);
+  assert.match(rust, /recv_timeout\(Duration::from_secs\(3\)\)/u);
+});
+
+
+test("search and file-action events stay targeted to the main webview window", () => {
+  for (const event of ["search-batch", "search-progress", "search-cancelled", "search-finished", "file-action-progress"]) {
+    assert.ok(rust.includes('tauri::EventTarget::webview_window("main"),\n'), "explicit target");
+    const emitted = new RegExp('\\.emit_to\\(\\s*tauri::EventTarget::webview_window\\("main"\\),\\s*"' + event + '"', "u");
+    assert.match(rust, emitted);
+    assert.doesNotMatch(rust, new RegExp('\\.emit\\(\\s*"' + event + '"', "u"));
+    const listener = frontend.split("\n").find((line) => line.includes('"' + event + '"') && line.includes("listen<"));
+    assert.ok(listener?.includes('target: { kind: "WebviewWindow", label: "main" }'), event);
+  }
+});

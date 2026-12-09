@@ -50,7 +50,7 @@ function increment(map: Map<string, number>, key: string): void {
   map.set(key, (map.get(key) ?? 0) + 1);
 }
 
-function sizeGroup(bytes: number): string {
+export function sizeGroup(bytes: number): string {
   if (!Number.isSafeInteger(bytes) || bytes < 0) return "unknown";
   if (bytes === 0) return "empty";
   if (bytes < MIB) return "small";
@@ -60,7 +60,7 @@ function sizeGroup(bytes: number): string {
   return "giant";
 }
 
-function modifiedYear(epochMs: number | null): string {
+export function modifiedYear(epochMs: number | null): string {
   if (epochMs === null || !Number.isFinite(epochMs)) return "unknown";
   const year = new Date(epochMs).getFullYear();
   return Number.isFinite(year) ? String(year) : "unknown";
@@ -102,4 +102,70 @@ export function insightGroups(stats: FindingsStats, mode: InsightMode): InsightG
   const unknownCount = stats.years.get("unknown") ?? 0;
   if (unknownCount > 0) groups.push({ label: "Ohne Datum", count: unknownCount, color: YEAR_COLORS[6]! });
   return groups;
+}
+
+/** Compact all-results summary; never scan again or expose file identities. */
+export interface DetachedFindingsSummary {
+  image: number;
+  document: number;
+  audio: number;
+  other: number;
+  totalBytes: number;
+  years: { year: number; count: number }[];
+  olderYears: number;
+  undated: number;
+  sizes: number[];
+}
+
+export function detachedFindingsSummary(stats: FindingsStats, expectedTotal: number): DetachedFindingsSummary | null {
+  const years = insightGroups(stats, "year");
+  const summary: DetachedFindingsSummary = {
+    image: stats.kinds.get("image") ?? 0, document: stats.kinds.get("document") ?? 0,
+    audio: stats.kinds.get("audio") ?? 0, other: stats.kinds.get("text") ?? 0,
+    totalBytes: stats.totalBytes,
+    years: years.filter(g => g.label !== "Ältere" && g.label !== "Ohne Datum").map(g => ({ year: Number(g.label), count: g.count })),
+    olderYears: years.find(g => g.label === "Ältere")?.count ?? 0,
+    undated: years.find(g => g.label === "Ohne Datum")?.count ?? 0,
+    sizes: SIZE_GROUPS.map(g => stats.sizes.get(g.key) ?? 0),
+  };
+  return stats.total === expectedTotal && validDetachedFindingsSummary(summary, expectedTotal) ? summary : null;
+}
+
+export function validDetachedFindingsSummary(value: unknown, total: number): value is DetachedFindingsSummary {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const s = value as DetachedFindingsSummary;
+  const counts = [s.image, s.document, s.audio, s.other];
+  const count = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0 && n <= total;
+  if (!Number.isSafeInteger(total) || total < 0 || total > 20_000
+    || Object.keys(value).length !== 9 || !counts.every(count) || counts.reduce((sum, n) => sum + n, 0) !== total
+    || !Number.isSafeInteger(s.totalBytes) || s.totalBytes < 0
+    || !Array.isArray(s.years) || s.years.length > 5 || !count(s.olderYears) || !count(s.undated)
+    || (s.olderYears > 0 && s.years.length !== 5)
+    || !Array.isArray(s.sizes) || s.sizes.length !== SIZE_GROUPS.length || !s.sizes.every(count)) return false;
+  let previous = Infinity;
+  let yearTotal = s.olderYears + s.undated;
+  for (const entry of s.years) {
+    if (!entry || typeof entry !== "object" || Object.keys(entry).length !== 2
+      || !Number.isSafeInteger(entry.year) || Math.abs(entry.year) > 300_000 || entry.year >= previous
+      || !count(entry.count) || entry.count === 0) return false;
+    previous = entry.year;
+    yearTotal += entry.count;
+  }
+  return yearTotal === total && s.sizes.reduce((sum, n) => sum + n, 0) === total;
+}
+
+/** Labels and colors are local constants, never supplied through IPC. */
+export function detachedSummaryGroups(s: DetachedFindingsSummary, mode: InsightMode): InsightGroup[] {
+  if (mode === "type") {
+    return KIND_GROUPS.map(g => ({ label: g.label, count: s[g.key === "text" ? "other" : g.key], color: g.color }));
+  }
+  if (mode === "size") {
+    const labels = ["0 Byte", "Unter 1 MiB", "1–10 MiB", "10–100 MiB", "100 MiB–1 GiB", "Ab 1 GiB", "Unbekannt"];
+    return SIZE_GROUPS.map((g, i) => ({ label: labels[i]!, count: s.sizes[i]!, color: g.color }));
+  }
+  return [
+    ...s.years.map((g, i) => ({ label: String(g.year), count: g.count, color: YEAR_COLORS[i]! })),
+    { label: "Ältere", count: s.olderYears, color: YEAR_COLORS[5]! },
+    { label: "Ohne Datum", count: s.undated, color: YEAR_COLORS[6]! },
+  ];
 }

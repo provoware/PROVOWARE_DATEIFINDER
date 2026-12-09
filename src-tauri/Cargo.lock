@@ -2610,6 +2610,8 @@ dependencies = [
 name = "provoware-dateifinder"
 version = "0.1.1"
 dependencies = [
+ "gio",
+ "libc",
  "serde",
  "serde_json",
  "tauri",
@@ -2617,6 +2619,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
  "tauri-plugin-store",
+ "tempfile",
 ]
 
 [[package]]

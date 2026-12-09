@@ -1,7 +1,29 @@
 import { expect, test } from "@playwright/test";
 import { formatExportLine } from "../../../src/export-lines";
+import { readResultWindowPage, RESULT_WINDOW_PAGE_SIZE, type ResultWindowSource } from "../../../src/result-window-page";
+import { createResultWindowState } from "../../../src/result-window-state";
+import { mergeSortedResults, sortResults, type SortMode } from "../../../src/result-sort";
 
 const themes = ["cyan", "purple", "green", "orange"] as const;
+
+test("incremental sorting keeps result order after a folder count changes", () => {
+  const entry = (displayName: string, folderPath: string, sizeBytes: number) => ({
+    displayName, folderPath, sizeBytes, extension: "pdf", modifiedAt: null,
+    path: `${folderPath}/${displayName}`, pathKey: `${folderPath}/${displayName}`,
+  });
+  const existing = [entry("datei-10.pdf", "/A", 20), entry("datei-3.pdf", "/B", 10)];
+  const incoming = [entry("datei-2.pdf", "/B", 30)];
+  const combined = [...existing, ...incoming];
+  for (const mode of ["name-asc", "name-desc", "size-asc", "size-desc", "count-asc", "count-desc"] satisfies SortMode[]) {
+    const left = sortResults(existing, mode);
+    expect(mergeSortedResults(left, incoming, mode)).toEqual(sortResults(combined, mode));
+  }
+  expect(sortResults(combined, "name-asc").map(row => row.displayName))
+    .toEqual(["datei-2.pdf", "datei-3.pdf", "datei-10.pdf"]);
+  expect(mergeSortedResults(sortResults(existing, "count-desc"), incoming, "count-desc").map(row => row.folderPath))
+    .toEqual(["/B", "/B", "/A"]);
+  expect(existing.map(row => row.displayName)).toEqual(["datei-10.pdf", "datei-3.pdf"]);
+});
 
 test("TXT export preserves ordinary rows and escapes embedded tabs or line breaks", () => {
   expect(formatExportLine({ displayName: "bericht.txt", path: "/home/bericht.txt", sizeBytes: 42 }))
@@ -29,7 +51,7 @@ test("TXT export distinguishes literal backslashes from encoded controls", () =>
 
 async function installSearchAdapter(
   page: import("@playwright/test").Page,
-  options: { listenerFailure?: boolean; itemCount?: number; limitReached?: boolean; reportedResultCount?: number; kinds?: string[]; sizes?: number[]; modifiedTimes?: (number | null)[]; names?: string[]; extensions?: string[]; previewContent?: string; actionDelayMs?: number } = {},
+  options: { listenerFailure?: boolean; itemCount?: number; limitReached?: boolean; reportedResultCount?: number; kinds?: string[]; sizes?: number[]; modifiedTimes?: (number | null)[]; createdTimes?: (number | null)[]; ownerUids?: (number | null)[]; folders?: string[]; names?: string[]; extensions?: string[]; previewContent?: string; imageModes?: ("valid" | "broken" | "denied")[]; delayFirstImage?: boolean; actionDelayMs?: number; linuxTrash?: "success" | "unresolved" | "cancel" | "unsupported"; resources?: boolean; resize?: boolean; detachedWindow?: boolean } = {},
 ) {
   await page.addInitScript((testOptions) => {
     const {
@@ -38,16 +60,32 @@ async function installSearchAdapter(
       kinds = [],
       sizes = [],
       modifiedTimes = [],
+      createdTimes = [],
+      ownerUids = [],
+      folders = [],
       names = [],
       extensions = [],
       previewContent = "Beispieltext",
+      imageModes = [],
+      delayFirstImage = false,
       limitReached = false,
       reportedResultCount = itemCount,
       actionDelayMs = 0,
+      linuxTrash,
+      resources = false,
+      resize = false,
+      detachedWindow = false,
     } = testOptions;
     const runtime = window as typeof window & {
       __lastSearchRequest?: unknown;
+      __resourceCalls?: number;
+      __resizeDirections?: string[];
+      __detachedOpens?: number;
+      __releaseDetachedOpen?: (fail: boolean) => void;
+      __resourceVisible?: boolean;
       __previewRequests?: number;
+      __imageRequests?: string[];
+      __releaseImage?: () => void;
       __lastFileActionRequest?: unknown;
       __cancelledAction?: string;
       __fileActionProgress?: (payload: { sessionId: string; completed: number; total: number; bytesCompleted: number; bytesTotal: number; bytesPerSecond: number; phase: string }) => void;
@@ -61,7 +99,7 @@ async function installSearchAdapter(
     window.__DATEIFINDER_TEST_ADAPTER__ = {
       async getPlatformCapabilities() {
         return {
-          platform: "browser-test",
+          platform: linuxTrash || resources || resize || detachedWindow ? "linux" : "browser-test",
           canPickFolder: true,
           canOpenFile: false,
           canRevealFile: false,
@@ -69,12 +107,53 @@ async function installSearchAdapter(
           supportsPickedFiles: false,
         };
       },
+      ...(detachedWindow ? {
+        async openResultsWindow() {
+          runtime.__detachedOpens = (runtime.__detachedOpens ?? 0) + 1;
+          const fail = await new Promise<boolean>((resolve) => { runtime.__releaseDetachedOpen = resolve; });
+          if (fail) throw new Error("Testfenster nicht verfügbar");
+        },
+      } : {}),
+      ...(resize ? {
+        async startResizeDragging(direction: string) {
+          (runtime.__resizeDirections ??= []).push(direction);
+        },
+      } : {}),
+      ...(resources ? {
+        async processResources() {
+          runtime.__resourceCalls = (runtime.__resourceCalls ?? 0) + 1;
+          return { cpuPercent: 125, ramBytes: 67108864, swapBytes: 0, readBytesPerSecond: null, writeBytesPerSecond: 1048576 };
+        },
+        async resourceWindowVisible() { return runtime.__resourceVisible !== false; },
+      } : {}),
       async pickDirectory() {
         return { path: "/test/Dokumente", pathKey: "test-root" };
       },
       async previewText() {
         runtime.__previewRequests = (runtime.__previewRequests ?? 0) + 1;
         return previewContent;
+      },
+      async previewImage(rootKey, pathKey) {
+        if (rootKey !== "test-root") throw new Error("Suchort nicht freigegeben");
+        (runtime.__imageRequests ??= []).push(pathKey);
+        const index = Number(pathKey.split("-").pop());
+        if (delayFirstImage && index === 0) {
+          await new Promise<void>((resolve) => { runtime.__releaseImage = resolve; });
+        }
+        const mode = imageModes[index] ?? "valid";
+        if (mode === "denied") throw new Error("Datei nicht verfügbar");
+        if (mode === "broken") return Uint8Array.of(1, 2, 3).buffer;
+        // Real PNG/JPEG bytes produced by the browser encoder, no external fixtures.
+        const canvas = document.createElement("canvas");
+        canvas.width = index + 2;
+        canvas.height = 3;
+        const ctx = canvas.getContext("2d")!;
+        ctx.fillStyle = "#3498db";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        const mime = extensions[index] === "jpg" ? "image/jpeg" : "image/png";
+        const blob = await new Promise<Blob>((resolve, reject) =>
+          canvas.toBlob((value) => value ? resolve(value) : reject(new Error("Fixture encoding failed")), mime));
+        return blob.arrayBuffer();
       },
       async listenSearchEvents(listeners) {
         if (listenerFailure) throw new Error("listener registration failed");
@@ -90,9 +169,14 @@ async function installSearchAdapter(
             ? "/test/Dokumente/rechnung-2025.pdf"
             : `/test/Dokumente/rechnung-2025-${index}.pdf`,
           pathKey: `invoice-key-${index}`,
+          fileIdentity: `identity-${index}`,
           extension: extensions[index] ?? "pdf",
           sizeBytes: sizes[index] ?? 2048 + index,
           modifiedAt: modifiedTimes[index] === undefined ? 1_735_689_600_000 + index : modifiedTimes[index],
+          createdAt: createdTimes[index] ?? null,
+          ownerUid: ownerUids[index] ?? null,
+          folderPath: folders[index] ?? "/test/Dokumente",
+          folderKey: folders[index] ?? "/test/Dokumente",
           kind: kinds[index] ?? "document",
         }));
         runtime.__searchListeners?.onBatch({
@@ -118,6 +202,11 @@ async function installSearchAdapter(
       },
       async executeFileAction(request) {
         runtime.__lastFileActionRequest = request;
+        if (request.action === "trash") {
+          if (linuxTrash === "cancel") return null;
+          if (linuxTrash === "unsupported") throw new Error("Systempapierkorb nicht verfügbar");
+          return { completed: 1, destination: "Systempapierkorb", recoveryAvailable: linuxTrash === "success" };
+        }
         const phase = request.action === "zip" ? "ZIP: Dateien vorbereitet"
           : request.action === "move" ? "Datei wird verschoben" : "Datei wird kopiert";
         runtime.__fileActionProgress?.({ sessionId: request.sessionId, completed: 0, total: request.pathKeys.length, bytesCompleted: 512, bytesTotal: 2048, bytesPerSecond: 1024, phase });
@@ -336,6 +425,10 @@ test("large-screen finding graphic shows live colored counts for type, year and 
   });
   await page.goto("/");
   await expect(page.locator("#insights-toggle")).toBeHidden();
+  await page.locator("#settings-button").click();
+  await expect(page.locator("#settings-live-statistics")).not.toBeChecked();
+  await page.locator("#settings-live-statistics").check();
+  await page.keyboard.press("Escape");
   await page.locator("#choose-source-nav").click();
   await page.locator("#query-input").fill("rechnung");
   await page.locator("#search-button").click();
@@ -388,9 +481,14 @@ test("optional text-content search is explicit and preview renders harmless text
 });
 
 test("compact finding graphic is optional and never changes list scroll height", async ({ page }) => {
-  await page.setViewportSize({ width: 620, height: 420 });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await installSearchAdapter(page, { itemCount: 500 });
   await page.goto("/");
+  await page.locator("#settings-button").click();
+  await expect(page.locator("#settings-live-statistics")).not.toBeChecked();
+  await page.locator("#settings-live-statistics").check();
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 620, height: 420 });
   await page.locator("#mobile-source-button").click();
   await page.locator("#query-input").fill("rechnung");
   await page.locator("#search-button").click();
@@ -735,4 +833,505 @@ test("non-text selection clears cached text preview and reloads on return", asyn
   await rows.nth(0).click();
   await expect.poll(previewRequests).toBe(2);
   await expect(page.locator("#text-preview")).toContainText("Beispieltext");
+});
+
+async function searchImageFixtures(page: import("@playwright/test").Page) {
+  await page.goto("/");
+  await page.locator("#choose-source-nav").click();
+  await page.locator("#query-input").fill("bild");
+  await page.locator("#search-button").click();
+  await expect(page.locator("#status-title")).toContainText(/Datei.* gefunden/);
+}
+
+test("PNG and JPEG previews decode real raster bytes and clear on folder change", async ({ page }) => {
+  await installSearchAdapter(page, {
+    itemCount: 2, names: ["a-bild.png", "b-bild.jpg"],
+    kinds: ["image", "image"], extensions: ["png", "jpg"],
+  });
+  await searchImageFixtures(page);
+  const image = page.locator("#image-preview");
+  await page.locator(".result-row").nth(0).click();
+  await expect(image).toBeVisible();
+  await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(2);
+  const firstUrl = await image.getAttribute("src");
+  expect(firstUrl).toMatch(/^blob:/);
+  await page.locator(".result-row").nth(1).click();
+  await expect(image).toBeVisible();
+  await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(3);
+  expect(await image.getAttribute("src")).not.toBe(firstUrl);
+  const oldUrlRevoked = await page.evaluate(async (url) => {
+    const probe = new Image();
+    probe.src = url!;
+    try { await probe.decode(); return false; } catch { return true; }
+  }, firstUrl);
+  expect(oldUrlRevoked).toBe(true);
+  await page.locator("#choose-source-nav").click();
+  await expect(image).toBeHidden();
+  await expect(image).not.toHaveAttribute("src", /.+/);
+});
+
+test("broken or inaccessible image keeps an understandable fallback after rerender", async ({ page }) => {
+  await installSearchAdapter(page, {
+    itemCount: 2, names: ["a-bild.png", "b-bild.jpg"],
+    kinds: ["image", "image"], extensions: ["png", "jpg"],
+    imageModes: ["broken", "denied"],
+  });
+  await searchImageFixtures(page);
+  await page.locator(".result-row").nth(0).click();
+  await expect(page.locator("#preview-summary")).toContainText("Bild nicht lesbar");
+  await expect(page.locator("#image-preview")).toBeHidden();
+  await page.locator(".result-row").nth(0).click();
+  await expect(page.locator("#preview-summary")).toContainText("Bild nicht lesbar");
+  await page.locator(".result-row").nth(1).click();
+  await expect(page.locator("#preview-summary")).toContainText("Datei nicht verfügbar");
+  await expect(page.locator("#image-preview")).toBeHidden();
+  await expect(page.locator("#preview-visual")).toBeVisible();
+});
+
+test("slow raster request cannot overwrite a newer selection", async ({ page }) => {
+  await installSearchAdapter(page, {
+    itemCount: 3, names: ["a-bild.png", "b-bild.png", "c-bild.png"],
+    kinds: ["image", "image", "image"], extensions: ["png", "png", "png"],
+    delayFirstImage: true,
+  });
+  await searchImageFixtures(page);
+  const requests = () => page.evaluate(() =>
+    (window as typeof window & { __imageRequests?: string[] }).__imageRequests ?? []);
+  await page.locator(".result-row").nth(0).click();
+  await expect.poll(requests).toEqual(["invoice-key-0"]);
+  await page.locator(".result-row").nth(1).click();
+  await page.locator(".result-row").nth(2).click();
+  await expect(page.locator("#image-preview")).toBeHidden();
+  await page.evaluate(() =>
+    (window as typeof window & { __releaseImage?: () => void }).__releaseImage?.());
+  await expect(page.locator("#image-preview")).toBeVisible();
+  await expect.poll(() => page.locator("#image-preview").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(4);
+  await expect(page.locator("#preview-name")).toHaveText("c-bild.png");
+  await expect.poll(requests).toEqual(["invoice-key-0", "invoice-key-2"]);
+});
+
+for (const action of ["copy", "move"] as const) {
+  test("preview " + action + " affects only the displayed file, not the multiple selection", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await installSearchAdapter(page, {
+      itemCount: 2, names: ["a.pdf", "b.pdf"],
+    });
+    await page.goto("/");
+    await expect(page.locator("#preview-actions")).toBeHidden();
+    await page.locator("#choose-source-nav").click();
+    await page.locator("#query-input").fill("pdf");
+    await page.locator("#search-button").click();
+    await expect(page.locator("#status-title")).toHaveText("2 Dateien gefunden");
+    await page.locator(".result-row").nth(0).click();
+    await page.locator(".result-row").nth(1).click();
+    await expect(page.locator("#selection-summary")).toContainText("2 Dateien ausgewählt");
+    await page.locator("#preview-" + action).click();
+    await expect(page.locator("#file-action-summary")).toContainText("Nur Vorschau-Datei: b.pdf");
+    await page.locator("#file-action-start").click();
+    await expect(page.locator("#file-action-feedback")).toContainText("erfolgreich geprüft und gespeichert");
+    const request = await page.evaluate(() => (window as typeof window & {
+      __lastFileActionRequest?: Record<string, unknown>;
+    }).__lastFileActionRequest);
+    expect(request).toMatchObject({ action, rootPathKey: "test-root", pathKeys: ["invoice-key-1"], expectedIdentities: ["identity-1"] });
+    await expect(page.locator("#file-action-start")).toBeDisabled();
+    await page.locator("#file-action-cancel").click();
+    await expect(page.locator("#selection-summary")).toHaveText("1 Datei ausgewählt.");
+    await expect(page.locator(".result-row")).toHaveCount(action === "move" ? 1 : 2);
+  });
+}
+
+for (const outcome of ["success", "unresolved", "cancel", "unsupported"] as const) {
+  const trashed = outcome === "success" || outcome === "unresolved";
+  test("native trash preview handles " + outcome + " without affecting other selected files", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await installSearchAdapter(page, { itemCount: 2, names: ["a.pdf", "b.pdf"], linuxTrash: outcome });
+    await page.goto("/");
+    await page.locator("#choose-source-nav").click();
+    await page.locator("#query-input").fill("pdf");
+    await page.locator("#search-button").click();
+    await expect(page.locator("#status-title")).toHaveText("2 Dateien gefunden");
+    await page.locator(".result-row").nth(0).click();
+    await page.locator(".result-row").nth(1).click();
+    await page.locator("#preview-trash").click();
+    await expect(page.locator("#file-action-summary")).toContainText("Nur Vorschau-Datei: b.pdf");
+    await expect(page.locator("#file-action-create-folder-label")).toBeHidden();
+    await page.locator("#file-action-start").click();
+    await expect(page.locator("#file-action-feedback")).toContainText(
+      trashed ? "Datei im Systempapierkorb" : outcome === "cancel" ? "Papierkorb nicht bestätigt" : "Systempapierkorb nicht verfügbar");
+    const request = await page.evaluate(() => (window as typeof window & {
+      __lastFileActionRequest?: Record<string, unknown>;
+    }).__lastFileActionRequest);
+    expect(request).toMatchObject({
+      action: "trash", pathKeys: ["invoice-key-1"], expectedIdentities: ["identity-1"],
+      newFolderName: null, archiveName: null,
+    });
+    const recover = page.locator("#file-action-recover");
+    if (outcome === "success") await expect(recover).toBeVisible();
+    else await expect(recover).toBeHidden();
+    await page.locator("#file-action-cancel").click();
+    await expect(page.locator(".result-row")).toHaveCount(trashed ? 1 : 2);
+    await expect(page.locator("#selection-summary")).toContainText(trashed ? "1 Datei ausgewählt" : "2 Dateien ausgewählt");
+  });
+}
+
+
+test("built-in PDF search requires approved root and leaves ordinary query intact", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installSearchAdapter(page, { itemCount: 1 });
+  await page.goto("/");
+  await page.locator("#query-input").fill("meine normale Suche");
+  await page.locator("#settings-button").click();
+  await page.locator('[data-builtin-preset="pdf"]').click();
+  await expect(page.locator("#status-title")).toHaveText("Suchort fehlt");
+  expect(await page.evaluate(() => (window as typeof window & { __lastSearchRequest?: unknown }).__lastSearchRequest)).toBeUndefined();
+  await page.locator("#choose-source-nav").click();
+  await expect(page.locator("#presets-quick")).toBeVisible();
+  await page.locator("#presets-quick").click();
+  await expect(page.locator('[data-builtin-preset="camera-photos"]')).toBeFocused();
+  await page.locator('[data-builtin-preset="pdf"]').click();
+  await expect(page.locator("#status-title")).toHaveText("1 Datei gefunden");
+  const request = await page.evaluate(() => (window as typeof window & { __lastSearchRequest?: unknown }).__lastSearchRequest);
+  expect(request).toMatchObject({ rootPathKey: "test-root", query: "", builtinPreset: "pdf", fileTypes: [], searchContents: false });
+  await expect(page.locator("#query-input")).toHaveValue("meine normale Suche");
+});
+
+
+test("metadata quick presets send only an explicit profile and the approved root", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installSearchAdapter(page, { itemCount: 1 });
+  await page.goto("/");
+  await page.locator("#choose-source-nav").click();
+  for (const profile of ["large-files", "recently-modified", "long-unchanged"]) {
+    await page.locator("#presets-quick").click();
+    await page.locator('[data-builtin-preset="' + profile + '"]').click();
+    await expect.poll(() => page.evaluate(() => (window as typeof window & {
+      __lastSearchRequest?: { builtinPreset?: string };
+    }).__lastSearchRequest?.builtinPreset)).toBe(profile);
+    await expect(page.locator("#status-title")).toHaveText("1 Datei gefunden");
+    const request = await page.evaluate(() => (window as typeof window & {
+      __lastSearchRequest?: unknown;
+    }).__lastSearchRequest);
+    expect(request).toMatchObject({
+      rootPathKey: "test-root", query: "", fileTypes: [], searchContents: false,
+    });
+  }
+});
+
+
+test("metadata sorting in both directions keeps unknown dates and owners last", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installSearchAdapter(page, {
+    itemCount: 4, names: ["a.pdf", "b.pdf", "c.pdf", "d.pdf"],
+    sizes: [30, 10, 40, 20], createdTimes: [2000, null, 1000, 0],
+    ownerUids: [1000, null, 42, 0], folders: ["/z", "/a", "/z", "/z"],
+    extensions: ["pdf", "txt", "wav", "jpg"],
+  });
+  await page.goto("/");
+  await page.locator("#choose-source-nav").click();
+  await page.locator("#query-input").fill("test");
+  await page.locator("#search-button").click();
+  await expect(page.locator("#status-title")).toHaveText("4 Dateien gefunden");
+  const order = async (mode: string, expected: string[]) => {
+    await page.locator("#sort-select").selectOption(mode);
+    await expect(page.locator(".file-name")).toHaveText(expected);
+  };
+  await order("created-asc", ["d.pdf", "c.pdf", "a.pdf", "b.pdf"]);
+  await order("created-desc", ["a.pdf", "c.pdf", "d.pdf", "b.pdf"]);
+  await order("owner-asc", ["d.pdf", "c.pdf", "a.pdf", "b.pdf"]);
+  await order("owner-desc", ["a.pdf", "c.pdf", "d.pdf", "b.pdf"]);
+  await order("size-asc", ["b.pdf", "d.pdf", "a.pdf", "c.pdf"]);
+  await order("size-desc", ["c.pdf", "a.pdf", "d.pdf", "b.pdf"]);
+  await order("folder-asc", ["b.pdf", "a.pdf", "c.pdf", "d.pdf"]);
+  await order("count-desc", ["a.pdf", "c.pdf", "d.pdf", "b.pdf"]);
+  await order("count-asc", ["b.pdf", "a.pdf", "c.pdf", "d.pdf"]);
+  await order("type-asc", ["d.pdf", "a.pdf", "b.pdf", "c.pdf"]);
+});
+
+
+test("resource monitor shows real units and stops sampling when the window is not visible", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installSearchAdapter(page, { resources: true });
+  await page.goto("/");
+  await expect(page.locator("#resource-monitor")).toBeHidden();
+  expect(await page.evaluate(() => (window as typeof window & { __resourceCalls?: number }).__resourceCalls ?? 0)).toBe(0);
+  await page.locator("#settings-button").click();
+  await expect(page.locator("#settings-live-statistics")).not.toBeChecked();
+  await page.locator("#settings-live-statistics").check();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#resource-summary")).toHaveText("Haupt CPU 125 % · RAM 64 MiB");
+  await page.locator("#resource-summary").click();
+  await expect(page.locator("#resource-detail")).toContainText("SWAP: 0 MiB");
+  await expect(page.locator("#resource-detail")).toContainText("Lesen: –");
+  await expect(page.locator("#resource-detail")).toContainText("Schreiben: 1 MiB/s");
+  const calls = await page.evaluate(() => {
+    const runtime = window as typeof window & { __resourceCalls?: number; __resourceVisible?: boolean };
+    runtime.__resourceVisible = false;
+    return runtime.__resourceCalls;
+  });
+  await page.waitForTimeout(2400);
+  expect(await page.evaluate(() => (window as typeof window & { __resourceCalls?: number }).__resourceCalls)).toBe(calls);
+  await page.evaluate(() => {
+    (window as typeof window & { __resourceVisible?: boolean }).__resourceVisible = true;
+  });
+  await expect.poll(() => page.evaluate(() => (window as typeof window & { __resourceCalls?: number }).__resourceCalls)).toBeGreaterThan(calls ?? 0);
+  await page.locator("#settings-button").click();
+  await page.locator("#settings-live-statistics").uncheck();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#resource-monitor")).toBeHidden();
+  const stoppedCalls = await page.evaluate(() => (window as typeof window & { __resourceCalls?: number }).__resourceCalls);
+  await page.waitForTimeout(2400);
+  expect(await page.evaluate(() => (window as typeof window & { __resourceCalls?: number }).__resourceCalls)).toBe(stoppedCalls);
+});
+
+
+test("all eight window edges delegate a primary pointer gesture exactly once", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installSearchAdapter(page, { resize: true });
+  await page.goto("/");
+  const directions = ["North", "South", "East", "West", "NorthEast", "NorthWest", "SouthEast", "SouthWest"];
+  const calls = () => page.evaluate(() => (window as typeof window & { __resizeDirections?: string[] }).__resizeDirections ?? []);
+  for (const direction of directions) {
+    const handle = page.locator('[data-resize-direction="' + direction + '"]');
+    await expect(handle).toBeVisible();
+    await handle.dispatchEvent("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", bubbles: true });
+  }
+  await expect.poll(calls).toEqual(directions);
+  const handle = page.locator('[data-resize-direction="North"]');
+  await handle.dispatchEvent("pointerdown", { isPrimary: true, button: 2, pointerType: "mouse", bubbles: true });
+  await handle.dispatchEvent("pointerdown", { isPrimary: true, button: 0, pointerType: "touch", bubbles: true });
+  await page.locator("#settings-button").click();
+  await handle.dispatchEvent("pointerdown", { isPrimary: true, button: 0, pointerType: "mouse", bubbles: true });
+  expect(await calls()).toEqual(directions);
+});
+
+test("browser without a desktop resize adapter has no active window handles", async ({ page }) => {
+  await installSearchAdapter(page);
+  await page.goto("/");
+  await expect(page.locator("#window-resize-handles")).toBeHidden();
+});
+
+
+test("preview splitter is keyboard and pointer adjustable, bounded, and resets", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installSearchAdapter(page);
+  await page.goto("/");
+  const splitter = page.getByRole("separator", { name: "Breite der Vorschau" });
+  const preview = page.locator("#preview-pane");
+  const width = () => preview.evaluate((element) => element.offsetWidth);
+  await expect(splitter).toBeVisible();
+  const original = await width();
+  await splitter.focus();
+  await splitter.press("ArrowLeft");
+  await expect.poll(width).toBe(original + 10);
+  await splitter.press("End");
+  await expect.poll(width).toBe(160);
+  await splitter.press("Home");
+  await expect.poll(width).toBe(Number(await splitter.getAttribute("aria-valuemax")));
+  await splitter.press("Enter");
+  await expect.poll(width).toBe(original);
+  const box = await splitter.boundingBox();
+  if (!box) throw new Error("Missing splitter geometry");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 - 30, box.y + box.height / 2, { steps: 3 });
+  await page.mouse.up();
+  await expect.poll(width).toBeGreaterThan(original);
+  await splitter.press("Enter");
+  await expect.poll(width).toBe(original);
+  await page.setViewportSize({ width: 700, height: 800 });
+  await expect(splitter).toBeHidden();
+});
+
+
+test("preview height splitter preserves details, resets and follows themes", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installSearchAdapter(page);
+  await page.goto("/");
+  const splitter = page.getByRole("separator", { name: "Höhe der Bild- und Textvorschau" });
+  const media = page.locator("#preview-media");
+  const height = () => media.evaluate((element) => element.offsetHeight);
+  await expect(splitter).toBeVisible();
+  const original = await height();
+  await splitter.focus();
+  await splitter.press("ArrowDown");
+  await expect.poll(height).toBe(original + 10);
+  await splitter.press("ArrowLeft");
+  await expect.poll(height).toBe(original + 10);
+  await splitter.press("End");
+  await expect.poll(height).toBe(64);
+  await splitter.press("Home");
+  await expect.poll(height).toBe(Number(await splitter.getAttribute("aria-valuemax")));
+  await expect.poll(() => page.locator("#preview-content").evaluate((element) => element.clientHeight)).toBeGreaterThanOrEqual(96);
+  await splitter.press("Enter");
+  await expect.poll(height).toBe(original);
+  for (const theme of themes) {
+    await page.locator("#theme-select").selectOption(theme);
+    await expect.poll(height).toBe(original);
+  }
+  const box = await splitter.boundingBox();
+  if (!box) throw new Error("Missing height splitter geometry");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + 30, { steps: 3 });
+  await page.mouse.up();
+  await expect.poll(height).toBeGreaterThan(original);
+  await splitter.press("Enter");
+  await expect.poll(height).toBe(original);
+  await page.setViewportSize({ width: 700, height: 800 });
+  await expect(splitter).toBeHidden();
+});
+
+
+test("detached results projection is bounded and rejects stale revisions", () => {
+  let reads = 0;
+  const rows = Array.from({ length: 20_000 }, (_, i) => ({
+    id: String(i),
+    get displayName() { reads++; return "Datei " + i; },
+    path: "/fixture/" + i, pathKey: "PRIVATE-KEY-" + i,
+    fileIdentity: "PRIVATE-IDENTITY", kind: "document", sizeBytes: i, modifiedAt: null,
+  }));
+  const source: ResultWindowSource = {
+    session: "test-session", revision: 3, rows, selectedIds: new Set(["19999"]),
+    previewId: "19999", searching: false, limitReached: true,
+  };
+  expect(readResultWindowPage(source, { session: "old-session", revision: 3, offset: 0 })).toEqual({ status: "stale" });
+  expect(readResultWindowPage(source, { session: source.session, revision: 2, offset: 0 })).toEqual({ status: "stale" });
+  for (const offset of [-1, 0.1, NaN, 20_001]) {
+    expect(readResultWindowPage(source, { session: source.session, revision: 3, offset })).toEqual({ status: "invalid" });
+  }
+  expect(reads).toBe(0);
+  const page = readResultWindowPage(source, { session: source.session, revision: 3, offset: 20_000 - RESULT_WINDOW_PAGE_SIZE });
+  expect(page.status).toBe("ok");
+  if (page.status !== "ok") throw new Error("Missing page");
+  expect(page.rows).toHaveLength(RESULT_WINDOW_PAGE_SIZE);
+  expect(reads).toBeLessThanOrEqual(RESULT_WINDOW_PAGE_SIZE * 2);
+  expect(page.total).toBe(20_000);
+  expect(page.limitReached).toBe(true);
+  expect(page.nextOffset).toBeNull();
+  expect(page.rows.at(-1)).toMatchObject({ index: 19999, selected: true, previewed: true });
+  expect(JSON.stringify(page)).not.toContain("PRIVATE-");
+  expect(JSON.stringify(page)).not.toContain('"id"');
+});
+
+test("detached results projection bounds display strings and preserves unknown metadata", () => {
+  const source: ResultWindowSource = {
+    session: "session", revision: 0, selectedIds: new Set(), previewId: null,
+    searching: true, limitReached: false,
+    rows: [{ id: "a", displayName: "x".repeat(255) + "😀", path: "y".repeat(1200),
+      kind: "unexpected", sizeBytes: -1, modifiedAt: Infinity }],
+  };
+  const page = readResultWindowPage(source, { session: "session", revision: 0, offset: 0 });
+  if (page.status !== "ok") throw new Error("Missing page");
+  expect(page.rows[0]).toMatchObject({
+    name: "x".repeat(255), path: "y".repeat(1024), nameTruncated: true, pathTruncated: true,
+    kind: "other", sizeBytes: null, modifiedAt: null, selected: false, previewed: false,
+  });
+  expect(page.searching).toBe(true);
+  const empty = readResultWindowPage({ ...source, rows: [] }, { session: "session", revision: 0, offset: 0 });
+  expect(empty).toMatchObject({ status: "ok", rows: [], total: 0, nextOffset: null });
+});
+
+
+test("detached results authority rejects obsolete pages after selection, order and search replacement", () => {
+  let counter = 0;
+  const first = { id: "a", displayName: "a", path: "/fixture/a", kind: "text", sizeBytes: 1, modifiedAt: null };
+  const second = { ...first, id: "b", displayName: "b", path: "/fixture/b" };
+  let rows = [first, second];
+  const selectedIds = new Set<string>();
+  let previewId: string | null = null;
+  let searching = true;
+  const authority = createResultWindowState(() => ({
+    rows, selectedIds, previewId, searching, limitReached: false,
+  }), () => "session-" + ++counter);
+  const initial = { ...authority.describe(), offset: 0 };
+  expect(authority.readPage(initial)).toMatchObject({ status: "ok", total: 2, searching: true });
+  selectedIds.add("a");
+  previewId = "a";
+  authority.invalidate();
+  expect(authority.readPage(initial)).toEqual({ status: "stale" });
+  const selected = { ...authority.describe(), offset: 0 };
+  expect(authority.readPage(selected)).toMatchObject({ status: "ok",
+    rows: [{ selected: true, previewed: true }, { selected: false, previewed: false }] });
+  rows = [second, first];
+  authority.invalidate();
+  expect(authority.readPage(selected)).toEqual({ status: "stale" });
+  expect(authority.readPage({ ...authority.describe(), offset: 0 })).toMatchObject({
+    status: "ok", rows: [{ name: "b" }, { name: "a", selected: true }] });
+  searching = false;
+  authority.invalidate();
+  expect(authority.describe().searching).toBe(false);
+  const old = { ...authority.describe(), offset: 0 };
+  rows = [];
+  selectedIds.clear();
+  previewId = null;
+  authority.reset();
+  expect(authority.describe()).toMatchObject({ session: "session-2", revision: 0, total: 0 });
+  expect(authority.readPage(old)).toEqual({ status: "stale" });
+});
+
+
+test("detached window button is desktop-only, single-flight and recovers after failure", async ({ page }) => {
+  await installSearchAdapter(page, { detachedWindow: true });
+  await page.goto("/");
+  const open = page.getByRole("button", { name: "Trefferfenster öffnen" });
+  await expect(open).toBeHidden();
+  await page.locator("#choose-source-nav").click();
+  await page.locator("#query-input").fill("rechnung 2025");
+  await page.locator("#search-button").click();
+  await expect(page.locator("#status-title")).toHaveText("1 Datei gefunden");
+  await expect(open).toBeVisible();
+  for (const theme of themes) {
+    await page.locator("#theme-select").selectOption(theme);
+    await expect(open).toBeVisible();
+  }
+  await open.focus();
+  await expect(open).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(open).toBeDisabled();
+  await page.evaluate(() => document.getElementById("open-results-window")?.click());
+  await expect.poll(() => page.evaluate(() => (window as any).__detachedOpens)).toBe(1);
+  await page.evaluate(() => (window as any).__releaseDetachedOpen(true));
+  await expect(page.locator("#status-title")).toHaveText("Trefferfenster nicht geöffnet");
+  await expect(open).toBeEnabled();
+  await open.click();
+  await expect.poll(() => page.evaluate(() => (window as any).__detachedOpens)).toBe(2);
+  await page.evaluate(() => (window as any).__releaseDetachedOpen(false));
+  await expect(open).toBeEnabled();
+  await page.setViewportSize({ width: 640, height: 480 });
+  await expect(open).toBeVisible();
+});
+
+test("detached window button stays hidden without desktop support", async ({ page }) => {
+  await installSearchAdapter(page);
+  await page.goto("/");
+  await page.locator("#choose-source-nav").click();
+  await page.locator("#query-input").fill("rechnung 2025");
+  await page.locator("#search-button").click();
+  await expect(page.locator("#status-title")).toHaveText("1 Datei gefunden");
+  await expect(page.locator("#open-results-window")).toBeHidden();
+});
+
+
+test("live statistics default off and rebuild current results only after opt-in", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installSearchAdapter(page, { itemCount: 6 });
+  await page.goto("/");
+  await page.locator("#choose-source-nav").click();
+  await page.locator("#query-input").fill("rechnung");
+  await page.locator("#search-button").click();
+  await expect(page.locator("#status-title")).toHaveText("6 Dateien gefunden");
+  await expect(page.locator("#insights-toggle")).toBeHidden();
+  await expect(page.locator("#insights-legend li")).toHaveCount(0);
+  await page.locator("#settings-button").click();
+  await expect(page.locator("#settings-live-statistics")).not.toBeChecked();
+  await page.locator("#settings-live-statistics").check();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#insights-total")).toContainText("Angezeigt: 6");
+  await expect(page.locator("#insights-panel")).toBeVisible();
+  await page.locator("#settings-button").click();
+  await page.locator("#settings-live-statistics").uncheck();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#insights-panel")).toBeHidden();
+  await expect(page.locator("#insights-legend li")).toHaveCount(0);
+  await expect(page.locator(".result-row")).toHaveCount(6);
 });

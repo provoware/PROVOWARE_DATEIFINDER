@@ -8,6 +8,16 @@
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body data-theme="cyan">
+    <div id="window-resize-handles" hidden aria-hidden="true">
+      <div class="window-resize-handle resize-north" data-resize-direction="North"></div>
+      <div class="window-resize-handle resize-south" data-resize-direction="South"></div>
+      <div class="window-resize-handle resize-east" data-resize-direction="East"></div>
+      <div class="window-resize-handle resize-west" data-resize-direction="West"></div>
+      <div class="window-resize-handle resize-northeast" data-resize-direction="NorthEast"></div>
+      <div class="window-resize-handle resize-northwest" data-resize-direction="NorthWest"></div>
+      <div class="window-resize-handle resize-southeast" data-resize-direction="SouthEast"></div>
+      <div class="window-resize-handle resize-southwest" data-resize-direction="SouthWest"></div>
+    </div>
     <div id="app" class="app-shell">
       <aside class="sidebar" aria-label="Hauptnavigation">
         <div class="brand">
@@ -37,6 +47,10 @@
               <span id="quick-note-status" class="sr-only" role="status" aria-live="polite"></span>
             </form>
           </div>
+          <details id="resource-monitor" class="resource-monitor" hidden>
+            <summary id="resource-summary" aria-label="Ressourcen von DateiFinder, Details aufklappen">CPU – · RAM –</summary>
+            <div id="resource-detail">Hauptprozess: Messwerte momentan nicht verfügbar.</div>
+          </details>
           <div class="topbar-actions">
             <button id="mobile-source-button" class="window-button mobile-only" type="button" aria-label="Suchquelle wählen" title="Suchquelle wählen">📁</button>
             <label class="theme-picker"><span class="sr-only">Farbschema</span><select id="theme-select" aria-label="Farbschema"><option value="cyan">Cyan</option><option value="purple">Violett</option><option value="green">Grün</option><option value="orange">Orange</option></select></label>
@@ -74,7 +88,7 @@
             </section>
 
             <section class="panel results-panel" aria-labelledby="results-title">
-              <div class="panel-heading"><h2 id="results-title">Ergebnisse <span id="result-count">(0 Dateien)</span></h2><div class="results-tools"><button id="insights-toggle" type="button" aria-label="Fund-Statistik ein- oder ausblenden" aria-controls="insights-panel" aria-expanded="false" hidden>▥ Grafik</button><label><span class="sr-only">Sortierung</span><select id="sort-select" aria-label="Sortierung"><option value="name-asc">Name (A–Z)</option><option value="name-desc">Name (Z–A)</option><option value="size-desc">Größe</option><option value="modified-desc">Geändert</option></select></label><button id="cancel-search" class="icon-button" type="button" title="Suche abbrechen" aria-label="Suche abbrechen" disabled>■</button></div></div>
+              <div class="panel-heading"><h2 id="results-title">Ergebnisse <span id="result-count">(0 Dateien)</span></h2><div class="results-tools"><button id="insights-toggle" type="button" aria-label="Fund-Statistik ein- oder ausblenden" aria-controls="insights-panel" aria-expanded="false" hidden>▥ Grafik</button><label><span class="sr-only">Sortierung</span><select id="sort-select" aria-label="Sortierung"><option value="name-asc">Name (A–Z)</option><option value="name-desc">Name (Z–A)</option><option value="size-desc">Größe ↓</option><option value="size-asc">Größe ↑</option><option value="modified-desc">Geändert ↓</option><option value="modified-asc">Geändert ↑</option><option value="created-desc">Erstellt ↓</option><option value="created-asc">Erstellt ↑</option><option value="folder-asc">Ordner A–Z</option><option value="folder-desc">Ordner Z–A</option><option value="type-asc">Typ A–Z</option><option value="type-desc">Typ Z–A</option><option value="owner-asc">Besitzer (UID) ↑</option><option value="owner-desc">Besitzer (UID) ↓</option><option value="count-desc">Ordnertreffer ↓</option><option value="count-asc">Ordnertreffer ↑</option></select></label><button id="cancel-search" class="icon-button" type="button" title="Suche abbrechen" aria-label="Suche abbrechen" disabled>■</button></div></div>
               <div class="results-overview">
                 <div class="scan-metrics" aria-label="Suchprozess und Kennzahlen">
                   <span><strong id="metric-scanned">0</strong> geprüft</span>
@@ -87,6 +101,7 @@
                 <div class="selection-tools" aria-label="Trefferauswahl">
                   <button id="toggle-select-all" class="file-action-button" type="button" aria-pressed="false" disabled>☑ Alle auswählen</button>
                   <span id="selected-total">0 von 0 ausgewählt</span>
+                  <button id="open-results-window" class="file-action-button" type="button" title="Treffer in einem eigenen Fenster anzeigen" aria-label="Trefferfenster öffnen" hidden disabled>↗ Trefferfenster</button>
                 </div>
                 <div id="file-action-toolbar" class="file-action-toolbar" aria-label="Aktionen für ausgewählte Dateien" hidden>
                   <span id="file-action-count">0 ausgewählt</span>
@@ -115,13 +130,16 @@
             </section>
           </div>
 
-          <aside class="panel preview-panel" aria-labelledby="preview-title">
+          <div id="preview-splitter" role="separator" aria-label="Breite der Vorschau" aria-orientation="vertical" aria-controls="preview-pane" tabindex="0" title="Ziehen oder Pfeiltasten; Enter setzt zurück"></div>
+          <aside id="preview-pane" class="panel preview-panel" aria-labelledby="preview-title">
             <div class="panel-heading"><h2 id="preview-title"><span class="accent-dot"></span> Vorschau</h2></div>
-            <div class="preview-media">
+            <div id="preview-media" class="preview-media">
               <div id="preview-visual" class="preview-visual" data-kind="empty" data-symbol="⌕" data-caption="Datei auswählen" aria-hidden="true"><div class="preview-sun"></div><div class="preview-wave"></div></div>
+              <img id="image-preview" class="image-preview" alt="Bildinhalt der ausgewählten Datei" hidden>
               <pre id="text-preview" class="text-preview" aria-label="Textinhalt der ausgewählten Datei" tabindex="0" hidden></pre>
             </div>
-            <div id="preview-content" class="preview-content"><strong id="preview-name">Keine Datei ausgewählt</strong><span id="preview-summary">–</span><dl><div><dt>Pfad:</dt><dd><span id="preview-path">–</span><button id="copy-path" type="button" aria-label="Dateipfad kopieren" title="Vollständigen Dateipfad kopieren" hidden>⧉</button></dd></div><div><dt>Größe:</dt><dd id="preview-size">–</dd></div><div><dt>Geändert:</dt><dd id="preview-modified">–</dd></div><div><dt>Typ:</dt><dd id="preview-kind">–</dd></div></dl></div>
+            <div id="preview-height-splitter" role="separator" aria-label="Höhe der Bild- und Textvorschau" aria-orientation="horizontal" aria-controls="preview-media" tabindex="0" title="Ziehen oder Pfeiltasten; Enter setzt zurück"></div>
+            <div id="preview-content" class="preview-content"><strong id="preview-name">Keine Datei ausgewählt</strong><span id="preview-summary">–</span><dl><div><dt>Pfad:</dt><dd><span id="preview-path">–</span><button id="copy-path" type="button" aria-label="Dateipfad kopieren" title="Vollständigen Dateipfad kopieren" hidden>⧉</button></dd></div><div><dt>Größe:</dt><dd id="preview-size">–</dd></div><div><dt>Geändert:</dt><dd id="preview-modified">–</dd></div><div hidden><dt>Erstellt:</dt><dd id="preview-created">–</dd></div><div hidden><dt>Besitzer:</dt><dd id="preview-owner">–</dd></div><div><dt>Typ:</dt><dd id="preview-kind">–</dd></div></dl><div id="preview-actions" class="preview-actions" aria-label="Aktionen nur für die Vorschau-Datei" hidden><button id="preview-copy" class="file-action-button" type="button" disabled>Kopieren</button><button id="preview-move" class="file-action-button" type="button" disabled>Verschieben</button><button id="preview-trash" class="file-action-button" type="button" hidden disabled>In Papierkorb</button></div></div>
           </aside>
         </section>
 
@@ -150,8 +168,18 @@
         <label for="settings-theme-select">Farbschema <select id="settings-theme-select"><option value="cyan">Cyan</option><option value="purple">Violett</option><option value="green">Grün</option><option value="orange">Orange</option></select></label>
         <label for="settings-match-select">Suchwörter standardmäßig <select id="settings-match-select"><option value="all">Alle müssen passen</option><option value="any">Eines reicht</option></select></label>
         <label class="settings-checkbox" for="settings-content-search">Inhaltssuche <input id="settings-content-search" type="checkbox" /> Auch Textdateien durchsuchen (bis 256 KB; kann länger dauern)</label>
+        <label class="settings-checkbox" for="settings-live-statistics">Live-Statistiken <input id="settings-live-statistics" type="checkbox" /> Trefferdiagramme, Ordnergruppen und CPU/RAM-Messung aktivieren (Standard: aus)</label>
         <label for="settings-zoom">Anzeigegröße <select id="settings-zoom"><option value="0.8">80 %</option><option value="0.9">90 %</option><option value="1" selected>100 % (Standard)</option><option value="1.1">110 %</option><option value="1.2">120 %</option><option value="1.3">130 %</option><option value="1.4">140 %</option><option value="1.5">150 %</option></select></label>
         <p>Mit Strg + Mausrad lässt sich die gesamte Oberfläche vergrößern und verkleinern. Strg + 0 stellt 100 % wieder her.</p>
+        <section class="preset-settings" aria-labelledby="builtin-preset-title">
+          <h3 id="builtin-preset-title">Schnellsuche – ein Klick</h3>
+          <p>Durchsucht nur den bereits gewählten Ordner. Eigene Suchwörter und gespeicherte Vorlagen bleiben unverändert.</p>
+          <div class="preset-actions"><button type="button" data-builtin-preset="camera-photos">Kamerafotos</button><button type="button" data-builtin-preset="all-images">Alle Bilder</button></div>
+          <div class="preset-actions"><button type="button" data-builtin-preset="pdf">Nur PDF</button><button type="button" data-builtin-preset="audio">Alle Audiodateien</button><button type="button" data-builtin-preset="documents">Alle Dokumente</button></div>
+          <div class="preset-actions"><button type="button" data-builtin-preset="large-files">Ab 100 MB</button><button type="button" data-builtin-preset="recently-modified">Geändert: letzte 7 Tage</button><button type="button" data-builtin-preset="long-unchanged">Unverändert: ab 365 Tagen</button></div>
+          <p>Kamerafotos: Bilddateien mit typischen Kamera-Dateinamen oder in Fotoordnern. Einschließlich HEIC und gängiger RAW-Formate. Keine EXIF-Prüfung.</p>
+          <p>Altersvorlagen verwenden das letzte Änderungsdatum, nicht das Erstellungsdatum. Unbekannte oder zukünftige Zeitstempel werden ausgeschlossen.</p>
+        </section>
         <section class="preset-settings" aria-labelledby="preset-title">
           <h3 id="preset-title">Gespeicherte Suchen</h3>
           <p>Suchwörter, Wortverknüpfung und Dateitypen mit einem Namen wiederverwenden.</p>
@@ -180,20 +208,21 @@
       <div class="help-dialog-heading"><h2 id="file-action-title">Dateien kopieren</h2><p id="file-action-description">Die Dateien bleiben am ursprünglichen Ort erhalten.</p></div>
       <div class="file-action-fields">
         <p id="file-action-summary" class="file-action-summary">Auswahl prüfen …</p>
-        <label class="file-action-checkbox"><input id="file-action-create-folder" type="checkbox" /> Im Ziel einen neuen Unterordner anlegen</label>
+        <label id="file-action-create-folder-label" class="file-action-checkbox"><input id="file-action-create-folder" type="checkbox" /> Im Ziel einen neuen Unterordner anlegen</label>
         <label id="file-action-folder-label" for="file-action-folder-name" hidden>Name des neuen Ordners
           <input id="file-action-folder-name" type="text" maxlength="100" autocomplete="off" placeholder="z. B. Archiv 2026" />
         </label>
         <label id="file-action-archive-label" for="file-action-archive-name" hidden>ZIP-Dateiname
           <input id="file-action-archive-name" type="text" maxlength="100" value="DateiFinder-Auswahl.zip" spellcheck="false" />
         </label>
-        <p class="file-action-safety">✓ Prüfung vor und nach dem Kopieren · Keine vorhandene Datei wird überschrieben · Temporäre Daten werden bei Fehlern entfernt. Bei Verschieben wird die Quelle erst nach erfolgreicher Prüfung gelöscht.</p>
+        <p id="file-action-safety" class="file-action-safety">✓ Prüfung vor und nach dem Kopieren · Keine vorhandene Datei wird überschrieben · Temporäre Daten werden bei Fehlern entfernt. Bei Verschieben wird die Quelle erst nach erfolgreicher Prüfung gelöscht.</p>
         <div id="file-action-progress" class="file-action-progress" role="progressbar" aria-label="Dateiaktion" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden><span id="file-action-progress-bar"></span></div>
         <p id="file-action-byte-detail" class="file-action-byte-detail" aria-live="off" hidden>0 B von 0 B verarbeitet</p>
         <p id="file-action-feedback" class="file-action-feedback" role="status" aria-live="polite"></p>
       </div>
       <div class="file-action-dialog-buttons">
         <button id="file-action-start" type="button" class="primary-button">Zielordner wählen und starten</button>
+        <button id="file-action-recover" type="button" hidden>Wiederherstellungskopie</button>
         <button id="file-action-cancel" type="button">Schließen</button>
       </div>
     </dialog>

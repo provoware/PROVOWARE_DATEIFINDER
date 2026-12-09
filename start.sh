@@ -16,6 +16,7 @@ AUDIT=0
 PHASE="Initialisierung"
 LOG_FILE=""
 TMP_INSTALLER=""
+TMP_NODE_DIR=""
 START_WARNING=0
 PORT_LISTENERS=""
 DEV_PORT=1420
@@ -102,6 +103,9 @@ interrupted() {
 }
 
 cleanup() {
+  if [[ -n "$TMP_NODE_DIR" && "$TMP_NODE_DIR" == "$state_dir/tools/.node-install."* && -d "$TMP_NODE_DIR" ]]; then
+    command rm -rf -- "$TMP_NODE_DIR"
+  fi
   if [[ -n "$TMP_INSTALLER" && -f "$TMP_INSTALLER" ]]; then
     command rm -f -- "$TMP_INSTALLER"
   fi
@@ -265,6 +269,11 @@ if [[ -r /etc/os-release ]]; then
   . /etc/os-release
 fi
 say "  ✓ ${PRETTY_NAME:-Linux}"
+say "  Architektur: $(uname -m) · CPU-Kerne: $(getconf _NPROCESSORS_ONLN 2>/dev/null || printf unbekannt)"
+if [[ -r /proc/meminfo ]]; then
+  awk '/^(MemAvailable|SwapFree):/ { printf "  %s %.0f MiB\n", $1, $2/1024 }' /proc/meminfo | tee -a "$LOG_FILE"
+fi
+df -hP -- "$PROJECT_DIR" | tee -a "$LOG_FILE"
 
 is_debian_family=0
 case " ${ID:-} ${ID_LIKE:-} " in
@@ -285,6 +294,62 @@ node_sufficient() {
   (( (major == 20 && minor >= 19) || (major == 22 && minor >= 12) || (major >= 24 && major % 2 == 0) ))
 }
 
+# Local bootstrap; never replace a system Node installation or shell profiles.
+node_home="$state_dir/tools/node24"
+if [[ -x "$node_home/bin/node" && -x "$node_home/bin/npm" ]]; then
+  export PATH="$node_home/bin:$PATH"
+fi
+
+install_local_node() {
+  local arch archive digest release entry version installed_version
+  case "$(uname -m)" in
+    x86_64) arch=x64 ;;
+    aarch64) arch=arm64 ;;
+    *) fail "Für diese CPU-Architektur ist die automatische Node-Installation noch nicht geprüft." ;;
+  esac
+  (( is_debian_family )) || fail "Automatische Node-Installation ist nur für die geprüfte Debian-/Ubuntu-Familie freigegeben."
+  if [[ -e "$node_home" || -L "$node_home" ]]; then
+    fail "Eine lokale Node-Installation ist vorhanden, aber nicht funktionsfähig. Kein automatisches Überschreiben: $node_home"
+  fi
+  local -a bootstrap_packages=()
+  command -v curl >/dev/null 2>&1 || bootstrap_packages+=(curl)
+  command -v xz >/dev/null 2>&1 || bootstrap_packages+=(xz-utils)
+  [[ -s /etc/ssl/certs/ca-certificates.crt ]] || bootstrap_packages+=(ca-certificates)
+  command -v tar >/dev/null 2>&1 || bootstrap_packages+=(tar)
+  command -v sha256sum >/dev/null 2>&1 || bootstrap_packages+=(coreutils)
+  if (( ${#bootstrap_packages[@]} )); then
+    command -v sudo >/dev/null 2>&1 || fail "sudo fehlt für die fehlenden Download-Werkzeuge."
+    say "  Benötigte Download-Werkzeuge: ${bootstrap_packages[*]}"
+    sudo -v || fail "Administratorfreigabe fehlgeschlagen."
+    run_step "Paketliste aktualisieren" sudo -n apt-get update
+    run_step "Download-Werkzeuge installieren" sudo -n apt-get install -y --no-install-recommends "${bootstrap_packages[@]}"
+  fi
+  mkdir -p -- "$state_dir/tools"
+  TMP_NODE_DIR="$(mktemp -d "$state_dir/tools/.node-install.XXXXXXXX")"
+  release="https://nodejs.org/dist/latest-v24.x"
+  run_step "Offizielle Node-Prüfsummen laden" curl --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --location --silent --show-error --connect-timeout 15 --max-time 120 --output "$TMP_NODE_DIR/SHASUMS256.txt" "$release/SHASUMS256.txt"
+  entry="$(awk -v arch="$arch" '$2 ~ ("^node-v24[.][0-9]+[.][0-9]+-linux-" arch "[.]tar[.]xz$") { print $1 " " $2 }' "$TMP_NODE_DIR/SHASUMS256.txt")"
+  read -r digest archive <<< "$entry"
+  [[ "$digest" =~ ^[a-fA-F0-9]{64}$ && "$archive" =~ ^node-v24\.[0-9]+\.[0-9]+-linux-(x64|arm64)\.tar\.xz$ && "$entry" == "$digest $archive" ]] || fail "Node-Prüfsummenliste ist nicht eindeutig."
+  version="${archive%%-linux-*}"
+  version="${version#node-}"
+  release="https://nodejs.org/dist/$version"
+  say "  Quelle: https://nodejs.org · $archive"
+  run_step "Node.js 24 LTS laden" curl --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --location --silent --show-error --connect-timeout 15 --max-time 600 --output "$TMP_NODE_DIR/$archive" "$release/$archive"
+  if ! (cd "$TMP_NODE_DIR" && printf '%s  %s\n' "$digest" "$archive" | sha256sum --check --strict) >>"$LOG_FILE" 2>&1; then
+    fail "Node-Prüfsumme stimmt nicht. Installation sicher abgebrochen."
+  fi
+  mkdir -- "$TMP_NODE_DIR/runtime"
+  run_step "Node.js lokal entpacken" tar -xJf "$TMP_NODE_DIR/$archive" --strip-components=1 --no-same-owner --no-same-permissions -C "$TMP_NODE_DIR/runtime"
+  [[ -x "$TMP_NODE_DIR/runtime/bin/node" && -x "$TMP_NODE_DIR/runtime/bin/npm" ]] || fail "Node-Archiv enthält keine vollständige Laufzeit."
+  if ! installed_version="$("$TMP_NODE_DIR/runtime/bin/node" -p 'process.versions.node' 2>>"$LOG_FILE")" || [[ "v$installed_version" != "$version" ]] || ! PATH="$TMP_NODE_DIR/runtime/bin:$PATH" "$TMP_NODE_DIR/runtime/bin/npm" --version >>"$LOG_FILE" 2>&1; then
+    fail "Die lokale Node-Laufzeit ist auf diesem System nicht ausführbar."
+  fi
+  mv -T --no-clobber -- "$TMP_NODE_DIR/runtime" "$node_home"
+  [[ ! -e "$TMP_NODE_DIR/runtime" ]] || fail "Eine andere Installation war schneller. Kein Überschreiben; bitte neu starten."
+  export PATH="$node_home/bin:$PATH"
+}
+
 PHASE="Node.js und npm prüfen"
 say "[3/7] Prüfe JavaScript-Werkzeuge …"
 if ! node_sufficient || ! command -v npm >/dev/null 2>&1; then
@@ -297,6 +362,11 @@ if ! node_sufficient || ! command -v npm >/dev/null 2>&1; then
       . "$nvm_script"
       run_step "Node.js LTS bereitstellen" nvm install --lts
       run_step "Node.js LTS aktivieren" nvm use --lts
+    fi
+  fi
+  if ! node_sufficient || ! command -v npm >/dev/null 2>&1; then
+    if consent "Node.js 24 LTS und npm von nodejs.org lokal installieren (ohne System-Node zu ersetzen)?"; then
+      install_local_node
     fi
   fi
 fi
@@ -354,30 +424,55 @@ fi
 
 PHASE="Rust und Cargo prüfen"
 say "[5/7] Prüfe Rust und Cargo …"
-if ! command -v cargo >/dev/null 2>&1 || ! cargo --version >>"$LOG_FILE" 2>&1; then
-  if command -v rustup >/dev/null 2>&1; then
-    if ! consent "Rust-Standardwerkzeuge mit vorhandenem rustup einrichten?"; then
-      fail "Cargo ist noch nicht verfügbar. Installation abgebrochen."
-    fi
-    run_step "Rust-Werkzeuge einrichten" rustup default stable
-  else
-    if ! consent "Rust und Cargo vom offiziellen Anbieter rustup.rs herunterladen und installieren?"; then
-      fail "Cargo fehlt. Ohne Rust lässt sich die Desktopanwendung nicht starten."
-    fi
+
+# Read only the explicit package MSRV; do not guess a compatible compiler.
+rust_min="$(awk '
+  /^\[package\][[:space:]]*$/ { in_package=1; next }
+  /^\[/ { in_package=0 }
+  in_package && /^[[:space:]]*rust-version[[:space:]]*=/ {
+    sub(/^[^=]*=[[:space:]]*"/, ""); sub(/"[[:space:]]*(#.*)?$/, ""); print
+  }
+' src-tauri/Cargo.toml)"
+[[ "$rust_min" =~ ^([0-9]{1,3})\.([0-9]{1,3})(\.([0-9]{1,3}))?$ ]] || fail "Rust-Mindestversion in Cargo.toml fehlt oder ist nicht eindeutig."
+rust_min_major="${BASH_REMATCH[1]}"
+rust_min_minor="${BASH_REMATCH[2]}"
+rust_min_patch="${BASH_REMATCH[4]:-0}"
+
+rust_sufficient() {
+  local installed major minor patch
+  command -v cargo >/dev/null 2>&1 && command -v rustc >/dev/null 2>&1 || return 1
+  cargo --version >>"$LOG_FILE" 2>&1 || return 1
+  installed="$(rustc --version 2>>"$LOG_FILE")" || return 1
+  [[ "$installed" =~ ^rustc[[:space:]]+([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})([[:space:]]|$) ]] || return 1
+  major="${BASH_REMATCH[1]}"; minor="${BASH_REMATCH[2]}"; patch="${BASH_REMATCH[3]}"
+  (( 10#$major > 10#$rust_min_major ||
+     (10#$major == 10#$rust_min_major && 10#$minor > 10#$rust_min_minor) ||
+     (10#$major == 10#$rust_min_major && 10#$minor == 10#$rust_min_minor && 10#$patch >= 10#$rust_min_patch) ))
+}
+
+say "  Benötigt: Rust ab $rust_min und funktionsfähiges Cargo."
+if ! rust_sufficient; then
+  say "  ! Rust/Cargo fehlt, ist zu alt oder nicht funktionsfähig."
+  if ! consent "Kompatible Rust-Werkzeuge mit rustup nur für diesen Start bereitstellen?"; then
+    fail "Rust/Cargo erfüllt die Mindestanforderung nicht. Keine Installation freigegeben."
+  fi
+  if ! command -v rustup >/dev/null 2>&1; then
     command -v curl >/dev/null 2>&1 || fail "curl fehlt. Bitte Linux-Systempakete prüfen."
     TMP_INSTALLER="$(mktemp "${TMPDIR:-/tmp}/provoware-rustup.XXXXXXXX")"
-    run_step "Offizielles Rust-Installationsprogramm laden" curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error --output "$TMP_INSTALLER" https://sh.rustup.rs
+    run_step "Offizielles Rust-Installationsprogramm laden" curl --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --location --silent --show-error --connect-timeout 15 --max-time 120 --output "$TMP_INSTALLER" https://sh.rustup.rs
     say "  Quelle: https://sh.rustup.rs (offizieller Rust-Installer)"
-    run_step "Rust und Cargo installieren" sh "$TMP_INSTALLER" -y --profile minimal --no-modify-path
+    run_step "Rustup lokal einrichten" sh "$TMP_INSTALLER" -y --profile minimal --default-toolchain none --no-modify-path
   fi
-  [[ -f "${CARGO_HOME:-${HOME}/.cargo}/env" ]] && . "${CARGO_HOME:-${HOME}/.cargo}/env"
   export PATH="${CARGO_HOME:-${HOME}/.cargo}/bin:$PATH"
+  command -v rustup >/dev/null 2>&1 || fail "Rustup ist nach Installation nicht verfügbar."
+  # Reuse an adequate installed stable toolchain; never change global defaults.
+  export RUSTUP_TOOLCHAIN=stable
+  if ! rust_sufficient; then
+    run_step "Stabile Rust-Werkzeuge bereitstellen" rustup toolchain install stable --profile minimal
+  fi
 fi
-command -v cargo >/dev/null 2>&1 || fail "Cargo ist nach der Einrichtung nicht auffindbar. Terminal neu öffnen und erneut probieren."
-if ! cargo --version >>"$LOG_FILE" 2>&1; then
-  fail "Cargo wurde gefunden, kann aber nicht ausgeführt werden. Rust-Installation prüfen."
-fi
-say "  ✓ $(cargo --version)"
+rust_sufficient || fail "Rust/Cargo erfüllt die Mindestanforderung $rust_min weiterhin nicht. Keine Startfreigabe."
+say "  ✓ $(rustc --version) · $(cargo --version)"
 
 PHASE="Projektabhängigkeiten prüfen"
 say "[6/7] Prüfe Programmbausteine …"

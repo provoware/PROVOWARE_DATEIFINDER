@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <title>DateiFinder – Treffer</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+    <link rel="stylesheet" href="/src/result-window.css" />
+  </head>
+  <body data-theme="cyan" class="detached-results">
+    <main class="panel detached-results-panel" aria-labelledby="detached-title">
+      <header class="panel-heading">
+        <h2 id="detached-title">Trefferfenster</h2>
+        <span id="detached-count">–</span>
+      </header>
+      <nav class="detached-controls" aria-label="Trefferseiten">
+        <button id="detached-prev" type="button" disabled>‹ Zurück</button>
+        <span id="detached-range">Keine Seite</span>
+        <button id="detached-next" type="button" disabled>Weiter ›</button>
+        <button id="detached-refresh" type="button">↻ Aktualisieren</button>
+      </nav>
+      <nav class="detached-controls detached-actions" aria-label="Dateiaktionen">
+        <span id="detached-selected">0 ausgewählt</span>
+        <button id="detached-copy" type="button" disabled>Kopieren</button>
+        <button id="detached-move" type="button" disabled>Verschieben</button>
+        <button id="detached-zip" type="button" disabled>Als ZIP</button>
+        <button id="detached-trash" type="button" disabled>Papierkorb</button>
+      </nav>
+      <p class="detached-results-status" id="detached-status" role="status">Noch nicht verbunden</p>
+      <details class="detached-summary" id="detached-statistics" hidden>
+        <summary>Trefferstatistik</summary>
+        <label for="detached-summary-mode">Auswertung</label>
+        <select id="detached-summary-mode"><option value="type">Dateitypen</option><option value="year">Änderungsjahr</option><option value="size">Dateigröße</option></select>
+        <button id="detached-filter-clear" type="button" disabled>Filter zurücksetzen</button>
+        <p id="detached-filter-status" aria-live="polite">Kein Diagrammfilter</p>
+        <p id="detached-summary-text">Statistik nicht verfügbar</p>
+        <div id="detached-summary-chart" class="insights-chart" role="img" aria-label="Statistik nicht verfügbar"></div>
+        <ul id="detached-summary-legend" class="insights-legend"></ul>
+      </details>
+      <details class="detached-folders" id="detached-folders" hidden>
+        <summary>Ordnergruppen</summary>
+        <p id="detached-folder-text">Ordnerstatistik nicht verfügbar</p>
+        <ul id="detached-folder-list"></ul>
+      </details>
+      <div class="detached-table-scroll" tabindex="0" role="region" aria-label="Gefundene Dateien">
+        <table class="detached-table">
+          <thead><tr><th scope="col">Auswahl</th><th scope="col">Datei / Pfad</th><th scope="col">Typ</th><th scope="col">Größe</th><th scope="col">Geändert</th></tr></thead>
+          <tbody id="detached-rows"></tbody>
+        </table>
+      </div>
+      <footer class="detached-footer">Auswahl synchronisiert · Dateiaktionen und Wiederherstellung im Hauptfenster bestätigen.</footer>
+    </main>
+    <script type="module" src="/src/result-window-view.ts"></script>
+  </body>
+</html>

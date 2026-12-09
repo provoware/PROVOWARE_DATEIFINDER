@@ -1,6 +1,19 @@
 use serde::{Deserialize, Serialize};
 mod file_actions;
+#[cfg(any(target_os = "linux", test))]
+mod image_preview;
+#[cfg(target_os = "linux")]
+mod preview_cache;
 mod quick_notes;
+#[cfg(target_os = "linux")]
+mod resources;
+mod results_broker;
+#[cfg(target_os = "linux")]
+mod system_trash;
+#[cfg(target_os = "linux")]
+mod trash_journal;
+#[cfg(target_os = "linux")]
+mod trash_lookup;
 use file_actions::{
     perform_file_action, valid_name, valid_session_id, ActionKind, ActionOptions, MAX_ACTION_FILES,
 };
@@ -16,7 +29,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
-    time::{Instant, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -49,6 +62,7 @@ struct FileActionRequest {
     session_id: String,
     root_path_key: String,
     path_keys: Vec<String>,
+    expected_identities: Vec<Option<String>>,
     action: String,
     new_folder_name: Option<String>,
     archive_name: Option<String>,
@@ -59,6 +73,7 @@ struct FileActionRequest {
 struct FileActionResult {
     completed: usize,
     destination: String,
+    recovery_available: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -79,6 +94,8 @@ pub struct SearchRequest {
     pub session_id: String,
     pub root_path_key: String,
     pub query: String,
+    #[serde(default)]
+    pub builtin_preset: Option<BuiltinPreset>,
     #[serde(default)]
     pub match_mode: MatchMode,
     #[serde(default)]
@@ -104,9 +121,14 @@ pub struct FileEntry {
     pub display_name: String,
     pub path: String,
     pub path_key: String,
+    pub file_identity: Option<String>,
     pub extension: String,
     pub size_bytes: u64,
     pub modified_at: Option<u128>,
+    pub created_at: Option<u128>,
+    pub owner_uid: Option<u32>,
+    pub folder_path: String,
+    pub folder_key: String,
     pub kind: String,
 }
 
@@ -160,6 +182,87 @@ pub struct PlatformCapabilities {
     pub supports_picked_files: bool,
 }
 
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum BuiltinPreset {
+    CameraPhotos,
+    AllImages,
+    Pdf,
+    Audio,
+    Documents,
+    LargeFiles,
+    RecentlyModified,
+    LongUnchanged,
+}
+
+fn matches_builtin(preset: BuiltinPreset, root: &Path, path: &Path, extension: &str) -> bool {
+    match preset {
+        BuiltinPreset::AllImages => classify(extension) == "image",
+        BuiltinPreset::Pdf => extension.eq_ignore_ascii_case("pdf"),
+        BuiltinPreset::Audio => classify(extension) == "audio",
+        BuiltinPreset::Documents => classify(extension) == "document",
+        BuiltinPreset::LargeFiles
+        | BuiltinPreset::RecentlyModified
+        | BuiltinPreset::LongUnchanged => true,
+        BuiltinPreset::CameraPhotos => {
+            if classify(extension) != "image" || extension.eq_ignore_ascii_case("svg") {
+                return false;
+            }
+            let name = path
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_ascii_lowercase();
+            let camera_name = ["img", "dsc", "dscn", "pxl", "dji", "dcim", "photo", "foto"]
+                .iter()
+                .any(|prefix| {
+                    name.strip_prefix(prefix).is_some_and(|suffix| {
+                        suffix.starts_with(['_', '-'])
+                            || suffix.starts_with(|character: char| character.is_ascii_digit())
+                    })
+                });
+            let photo_folder = |name: &std::ffi::OsStr| {
+                matches!(
+                    name.to_string_lossy().to_lowercase().as_str(),
+                    "dcim" | "pictures" | "photos" | "bilder" | "fotos" | "camera" | "kamera"
+                )
+            };
+            let in_photo_folder = root.file_name().is_some_and(photo_folder)
+                || path
+                    .parent()
+                    .and_then(|parent| parent.strip_prefix(root).ok())
+                    .is_some_and(|relative| {
+                        relative
+                            .components()
+                            .any(|part| photo_folder(part.as_os_str()))
+                    });
+            camera_name || in_photo_folder
+        }
+    }
+}
+
+const LARGE_FILE_BYTES: u64 = 100_000_000;
+const RECENT_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+const OLD_AGE: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+
+fn matches_builtin_metadata(
+    preset: BuiltinPreset,
+    size: u64,
+    modified: Option<SystemTime>,
+    reference: SystemTime,
+) -> bool {
+    match preset {
+        BuiltinPreset::LargeFiles => size >= LARGE_FILE_BYTES,
+        BuiltinPreset::RecentlyModified => modified
+            .and_then(|time| reference.duration_since(time).ok())
+            .is_some_and(|age| age <= RECENT_AGE),
+        BuiltinPreset::LongUnchanged => modified
+            .and_then(|time| reference.duration_since(time).ok())
+            .is_some_and(|age| age >= OLD_AGE),
+        _ => true,
+    }
+}
+
 fn normalize_query(query: &str) -> Vec<String> {
     query
         .split_whitespace()
@@ -209,7 +312,9 @@ fn validate_file_types(types: &[String]) -> Result<HashSet<String>, String> {
 
 fn classify(extension: &str) -> &'static str {
     match extension.to_ascii_lowercase().as_str() {
-        "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "svg" => "image",
+        "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "svg" | "heic"
+        | "heif" | "avif" | "dng" | "cr2" | "cr3" | "nef" | "nrw" | "arw" | "raf" | "orf"
+        | "rw2" | "pef" | "srw" => "image",
         "mp3" | "wav" | "flac" | "ogg" | "m4a" | "aac" => "audio",
         "pdf" | "doc" | "docx" | "odt" | "xls" | "xlsx" | "ods" | "ppt" | "pptx" => "document",
         _ => "text",
@@ -342,6 +447,17 @@ fn decode_path(value: &str) -> Result<PathBuf, String> {
     Ok(PathBuf::from(OsString::from_wide(&units)))
 }
 
+#[cfg(unix)]
+fn owner_uid(metadata: &fs::Metadata) -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    Some(metadata.uid())
+}
+
+#[cfg(not(unix))]
+fn owner_uid(_metadata: &fs::Metadata) -> Option<u32> {
+    None
+}
+
 fn file_entry(path: &Path, metadata: &fs::Metadata) -> FileEntry {
     let display_name = path
         .file_name()
@@ -357,14 +473,26 @@ fn file_entry(path: &Path, metadata: &fs::Metadata) -> FileEntry {
         .and_then(|value| value.duration_since(UNIX_EPOCH).ok())
         .map(|duration| duration.as_millis());
 
+    let created_at = metadata
+        .created()
+        .ok()
+        .and_then(|value| value.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_millis());
+    let folder = path.parent().unwrap_or(path);
+
     FileEntry {
         id: stable_id(path),
         display_name,
         path: path.to_string_lossy().into_owned(),
         path_key: encode_path(path),
+        file_identity: file_actions::source_identity(metadata),
         extension: extension.clone(),
         size_bytes: metadata.len(),
         modified_at,
+        created_at,
+        owner_uid: owner_uid(metadata),
+        folder_path: folder.to_string_lossy().into_owned(),
+        folder_key: encode_path(folder),
         kind: classify(&extension).to_string(),
     }
 }
@@ -375,7 +503,7 @@ fn canonical_child(root: &Path, child: &Path) -> Result<PathBuf, String> {
         .map_err(|error| format!("Suchort ist nicht verfügbar: {error}"))?;
     let child = child
         .canonicalize()
-        .map_err(|error| format!("Datei ist nicht verfügbar: {error}"))?;
+        .map_err(file_actions::source_access_error)?;
     if !child.starts_with(&root) {
         return Err("Die Datei liegt außerhalb des freigegebenen Suchorts.".into());
     }
@@ -456,6 +584,7 @@ struct ScanFilters<'a> {
     match_mode: MatchMode,
     file_types: &'a HashSet<String>,
     search_contents: bool,
+    builtin_preset: Option<BuiltinPreset>,
 }
 
 fn scan_directory<F>(
@@ -481,6 +610,7 @@ where
             };
         }
     };
+    let reference_time = SystemTime::now();
     let mut queue = VecDeque::from([canonical_root.clone()]);
     let mut batch = Vec::with_capacity(batch_size);
     let mut scanned_count = 0usize;
@@ -563,6 +693,12 @@ where
                 continue;
             }
 
+            if filters.builtin_preset.is_some_and(|preset| {
+                !matches_builtin(preset, &canonical_root, &entry.path(), &extension)
+            }) {
+                continue;
+            }
+
             let metadata = match entry.metadata() {
                 Ok(metadata) => metadata,
                 Err(_) => {
@@ -570,6 +706,17 @@ where
                     continue;
                 }
             };
+
+            if filters.builtin_preset.is_some_and(|preset| {
+                !matches_builtin_metadata(
+                    preset,
+                    metadata.len(),
+                    metadata.modified().ok(),
+                    reference_time,
+                )
+            }) {
+                continue;
+            }
 
             if !name_matches {
                 if metadata.len() > MAX_TEXT_BYTES || !is_readable_text(&entry.path()) {
@@ -720,6 +867,7 @@ fn restore_saved_root(
 fn start_search(
     app: AppHandle,
     registry: State<'_, SearchRegistry>,
+    action_registry: State<'_, FileActionRegistry>,
     allowed_roots: State<'_, AllowedRoots>,
     request: SearchRequest,
 ) -> Result<(), String> {
@@ -743,7 +891,17 @@ fn start_search(
 
     let batch_size = request.batch_size.clamp(10, 500);
     let max_results = request.max_results.clamp(1, 250_000);
-    let tokens = validate_query(&request.query)?;
+    let builtin_preset = request.builtin_preset;
+    let tokens = if builtin_preset.is_some() {
+        if !request.query.is_empty() || request.search_contents || !request.file_types.is_empty() {
+            return Err(
+                "Schnellvorlagen dürfen nicht mit anderen Suchfiltern vermischt werden.".into(),
+            );
+        }
+        Vec::new()
+    } else {
+        validate_query(&request.query)?
+    };
     let file_types = validate_file_types(&request.file_types)?;
     let match_mode = request.match_mode;
     let search_contents = request.search_contents;
@@ -754,6 +912,13 @@ fn start_search(
 
     let cancelled = Arc::new(AtomicBool::new(false));
     {
+        let actions = action_registry
+            .0
+            .lock()
+            .map_err(|_| "Dateiaktionsstatus blockiert.")?;
+        if !actions.is_empty() {
+            return Err("Bitte die laufende Dateiaktion zuerst beenden.".into());
+        }
         let mut sessions = registry
             .0
             .lock()
@@ -774,6 +939,7 @@ fn start_search(
                 match_mode,
                 file_types: &file_types,
                 search_contents,
+                builtin_preset,
             },
             batch_size,
             max_results,
@@ -783,7 +949,8 @@ fn start_search(
                     items,
                     scanned_count,
                 } => {
-                    let _ = app_for_thread.emit(
+                    let _ = app_for_thread.emit_to(
+                        tauri::EventTarget::webview_window("main"),
                         "search-batch",
                         SearchBatchPayload {
                             session_id: id_for_thread.clone(),
@@ -793,7 +960,8 @@ fn start_search(
                     );
                 }
                 ScanEvent::Progress { scanned_count } => {
-                    let _ = app_for_thread.emit(
+                    let _ = app_for_thread.emit_to(
+                        tauri::EventTarget::webview_window("main"),
                         "search-progress",
                         SearchProgressPayload {
                             session_id: id_for_thread.clone(),
@@ -805,14 +973,16 @@ fn start_search(
         );
 
         if outcome.cancelled {
-            let _ = app_for_thread.emit(
+            let _ = app_for_thread.emit_to(
+                tauri::EventTarget::webview_window("main"),
                 "search-cancelled",
                 SearchCancelledPayload {
                     session_id: id_for_thread.clone(),
                 },
             );
         } else {
-            let _ = app_for_thread.emit(
+            let _ = app_for_thread.emit_to(
+                tauri::EventTarget::webview_window("main"),
                 "search-finished",
                 SearchFinishedPayload {
                     session_id: id_for_thread.clone(),
@@ -843,6 +1013,54 @@ fn preview_text(
     bounded_utf8_text(&file)
 }
 
+// Limit expensive image reads even if a malformed client bypasses UI scheduling.
+#[cfg(target_os = "linux")]
+static IMAGE_PREVIEW_BUSY: AtomicBool = AtomicBool::new(false);
+
+#[cfg(target_os = "linux")]
+struct ImagePreviewGuard;
+
+#[cfg(target_os = "linux")]
+impl Drop for ImagePreviewGuard {
+    fn drop(&mut self) {
+        IMAGE_PREVIEW_BUSY.store(false, Ordering::Release);
+    }
+}
+
+#[tauri::command]
+async fn preview_image(
+    app: AppHandle,
+    allowed_roots: State<'_, AllowedRoots>,
+    root_path_key: String,
+    path_key: String,
+) -> Result<tauri::ipc::Response, String> {
+    #[cfg(target_os = "linux")]
+    {
+        if IMAGE_PREVIEW_BUSY.swap(true, Ordering::AcqRel) {
+            return Err("Eine Bildvorschau wird bereits geladen.".into());
+        }
+        let guard = ImagePreviewGuard;
+        let roots = allowed_roots.inner().clone();
+        let cache_dir = app.path().app_cache_dir().ok();
+        tauri::async_runtime::spawn_blocking(move || {
+            let _guard = guard;
+            let file = validated_allowed_file(&roots, &root_path_key, &path_key)?;
+            let mut cache = cache_dir
+                .as_deref()
+                .and_then(preview_cache::session_cache)
+                .and_then(|cache| cache.lock().ok());
+            image_preview::read_raster(&file, cache.as_deref_mut()).map(tauri::ipc::Response::new)
+        })
+        .await
+        .map_err(|error| format!("Bildvorschau konnte nicht abgeschlossen werden: {error}"))?
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (app, allowed_roots, root_path_key, path_key);
+        Err("Bildvorschau wird auf dieser Plattform noch nicht unterstützt.".into())
+    }
+}
+
 #[tauri::command]
 async fn execute_file_action(
     app: AppHandle,
@@ -864,6 +1082,15 @@ async fn execute_file_action(
         .is_empty()
     {
         return Err("Bitte die laufende Suche vor Dateiaktionen beenden.".into());
+    }
+    if request.action == "trash" {
+        #[cfg(target_os = "linux")]
+        {
+            return trash_preview_file(app, &registry, &search_registry, &allowed_roots, request)
+                .await;
+        }
+        #[cfg(not(target_os = "linux"))]
+        return Err("Systempapierkorb wird derzeit nur unter Linux unterstützt.".into());
     }
     let kind = ActionKind::parse(&request.action)?;
     if let Some(name) = &request.new_folder_name {
@@ -896,7 +1123,8 @@ async fn execute_file_action(
         .iter()
         .map(|key| validated_allowed_file(&allowed_roots, &request.root_path_key, key))
         .collect::<Result<_, _>>()?;
-    file_actions::preflight_sources(&root, &sources)?;
+    let verified = file_actions::preflight_sources(&root, &sources)?;
+    file_actions::verify_expected_identities(&verified, &request.expected_identities)?;
 
     let selected = app
         .dialog()
@@ -925,6 +1153,14 @@ async fn execute_file_action(
         if !active.is_empty() {
             return Err("Es läuft bereits eine Dateiaktion. Bitte warten oder abbrechen.".into());
         }
+        if !search_registry
+            .0
+            .lock()
+            .map_err(|_| "Suchstatus blockiert.")?
+            .is_empty()
+        {
+            return Err("Bitte die laufende Suche zuerst beenden.".into());
+        }
         active.insert(request.session_id.clone(), flag.clone());
     }
 
@@ -933,8 +1169,11 @@ async fn execute_file_action(
     let app_for_progress = app.clone();
     let new_folder_name = request.new_folder_name.clone();
     let archive_name = request.archive_name.clone();
+    let expected_identities = request.expected_identities.clone();
     let operation = tauri::async_runtime::spawn_blocking(move || {
         let started = Instant::now();
+        let verified = file_actions::preflight_sources(&root, &sources)?;
+        file_actions::verify_expected_identities(&verified, &expected_identities)?;
         let actual_destination = if let Some(folder_name) = new_folder_name {
             let path = destination.join(folder_name);
             fs::create_dir(&path).map_err(|error| {
@@ -949,6 +1188,7 @@ async fn execute_file_action(
             &sources,
             &actual_destination,
             ActionOptions {
+                expected_identities: Some(&expected_identities),
                 kind,
                 archive_name: archive_name.as_deref(),
                 session_id: &session,
@@ -961,7 +1201,8 @@ async fn execute_file_action(
                 } else {
                     0
                 };
-                let _ = app_for_progress.emit(
+                let _ = app_for_progress.emit_to(
+                    tauri::EventTarget::webview_window("main"),
                     "file-action-progress",
                     FileActionProgress {
                         session_id: callback_session.clone(),
@@ -991,7 +1232,212 @@ async fn execute_file_action(
     Ok(Some(FileActionResult {
         completed: outcome.completed,
         destination: outcome.destination.to_string_lossy().into_owned(),
+        recovery_available: false,
     }))
+}
+
+#[cfg(target_os = "linux")]
+struct TrashSession {
+    registry: FileActionRegistry,
+    id: String,
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for TrashSession {
+    fn drop(&mut self) {
+        if let Ok(mut active) = self.registry.0.lock() {
+            active.remove(&self.id);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+async fn trash_preview_file(
+    app: AppHandle,
+    registry: &FileActionRegistry,
+    search_registry: &SearchRegistry,
+    roots: &AllowedRoots,
+    request: FileActionRequest,
+) -> Result<Option<FileActionResult>, String> {
+    if request.path_keys.len() != 1
+        || request.expected_identities.len() != 1
+        || request.new_folder_name.is_some()
+        || request.archive_name.is_some()
+    {
+        return Err("Nur eine bestätigte Vorschau-Datei ist für den Papierkorb erlaubt.".into());
+    }
+    let expected = request.expected_identities[0]
+        .clone()
+        .filter(|value| !value.is_empty() && value.len() <= 256)
+        .ok_or("Dateiidentität fehlt. Bitte erneut suchen.")?;
+    let root = decode_path(&request.root_path_key)?
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let path = validated_allowed_file(roots, &request.root_path_key, &request.path_keys[0])?;
+    let verified = file_actions::preflight_sources(&root, std::slice::from_ref(&path))?;
+    file_actions::verify_expected_identities(&verified, &request.expected_identities)?;
+
+    let flag = Arc::new(AtomicBool::new(false));
+    {
+        let mut active = registry
+            .0
+            .lock()
+            .map_err(|_| "Dateiaktionsstatus blockiert.")?;
+        if !active.is_empty()
+            || !search_registry
+                .0
+                .lock()
+                .map_err(|_| "Suchstatus blockiert.")?
+                .is_empty()
+        {
+            return Err("Bitte laufende Suche oder Dateiaktion zuerst beenden.".into());
+        }
+        active.insert(request.session_id.clone(), flag.clone());
+    }
+    let guard = TrashSession {
+        registry: registry.clone(),
+        id: request.session_id,
+    };
+    let confirmed = app
+        .dialog()
+        .message(format!(
+            "Diese einzelne Datei in den Systempapierkorb verschieben?\n\n{path:?}\n\nWiederherstellung über den Papierkorb des Dateimanagers. Kein endgültiges Löschen."
+        ))
+        .title("In Papierkorb verschieben")
+        .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancelCustom(
+            "In Papierkorb".into(),
+            "Abbrechen".into(),
+        ))
+        .blocking_show();
+    if !confirmed {
+        return Ok(None);
+    }
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    let recovery_available = tauri::async_runtime::spawn_blocking(move || {
+        let journal = trash_journal::TrashJournal::prepare(
+            &data_dir, &guard.id, &root, &path, &expected,
+        )?;
+        let held = trash_lookup::hold_source(&path, &expected);
+        let result = system_trash::trash_one(&root, &path, &expected, &flag);
+        let candidate = if result.is_ok() && !flag.load(Ordering::Acquire) {
+            held.as_ref().and_then(|file| {
+                trash_lookup::locate(&gio::glib::user_data_dir().join("Trash"), &path, file)
+            })
+        } else {
+            None
+        };
+        let recovery_available = candidate.is_some();
+        let journal_result = journal.finish(result.is_ok(), candidate);
+        let _guard = guard;
+        match (result, journal_result) {
+            (Ok(()), Ok(())) => Ok(recovery_available),
+            (Err(error), Ok(())) => Err(error),
+            (result, Err(error)) => Err(format!(
+                "{}. {error}. Bitte Quelle und Systempapierkorb prüfen; nicht automatisch wiederholen.",
+                if result.is_ok() { "Datei in Papierkorb verschoben" } else { "Aktion nicht bestätigt" }
+            )),
+        }
+    })
+    .await
+    .map_err(|error| format!("Papierkorb-Aktion nicht abschließbar: {error}"))??;
+    Ok(Some(FileActionResult {
+        completed: 1,
+        destination: "Systempapierkorb".into(),
+        recovery_available,
+    }))
+}
+
+#[tauri::command]
+async fn recover_trashed_copy(
+    app: AppHandle,
+    registry: State<'_, FileActionRegistry>,
+    search_registry: State<'_, SearchRegistry>,
+    allowed_roots: State<'_, AllowedRoots>,
+    root_path_key: String,
+    session_id: String,
+) -> Result<bool, String> {
+    #[cfg(target_os = "linux")]
+    {
+        if !valid_session_id(&session_id) {
+            return Err("Ungültige Wiederherstellungskennung.".into());
+        }
+        let root = decode_path(&root_path_key)?
+            .canonicalize()
+            .map_err(|error| error.to_string())?;
+        if !allowed_roots
+            .0
+            .lock()
+            .map_err(|_| "Berechtigungsstatus blockiert.")?
+            .contains(&root)
+        {
+            return Err("Suchort ist nicht freigegeben.".into());
+        }
+        let flag = Arc::new(AtomicBool::new(false));
+        {
+            let mut active = registry
+                .0
+                .lock()
+                .map_err(|_| "Dateiaktionsstatus blockiert.")?;
+            if !active.is_empty()
+                || !search_registry
+                    .0
+                    .lock()
+                    .map_err(|_| "Suchstatus blockiert.")?
+                    .is_empty()
+            {
+                return Err("Bitte laufende Suche oder Dateiaktion zuerst beenden.".into());
+            }
+            active.insert(session_id.clone(), flag.clone());
+        }
+        let guard = TrashSession {
+            registry: registry.inner().clone(),
+            id: session_id,
+        };
+        let confirmed = app
+            .dialog()
+            .message("Die zuletzt bestätigte Datei am Originalort als geprüfte Kopie wiederherstellen? Der Papierkorbeintrag bleibt erhalten. Vorhandene Dateien werden nicht überschrieben.")
+            .title("Wiederherstellungskopie")
+            .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancelCustom(
+                "Wiederherstellen".into(),
+                "Abbrechen".into(),
+            ))
+            .blocking_show();
+        if !confirmed {
+            return Ok(false);
+        }
+        let data_dir = app
+            .path()
+            .app_data_dir()
+            .map_err(|error| error.to_string())?;
+        tauri::async_runtime::spawn_blocking(move || {
+            let guard = guard;
+            trash_journal::TrashJournal::recover(
+                &data_dir,
+                &guard.id,
+                &root,
+                &gio::glib::user_data_dir().join("Trash"),
+                &flag,
+            )
+        })
+        .await
+        .map_err(|error| format!("Wiederherstellung nicht abschließbar: {error}"))??;
+        Ok(true)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (
+            app,
+            registry,
+            search_registry,
+            allowed_roots,
+            root_path_key,
+            session_id,
+        );
+        Err("Wiederherstellung derzeit nur unter Linux verfügbar.".into())
+    }
 }
 
 #[tauri::command]
@@ -1043,15 +1489,18 @@ fn validated_allowed_file(
     // Die kanonische Pfadprüfung allein würde einen Link auf eine andere
     // Datei innerhalb des Suchorts als gültige Datei akzeptieren.
     if fs::symlink_metadata(&file)
-        .map_err(|error| format!("Datei ist nicht verfügbar: {error}"))?
+        .map_err(file_actions::source_access_error)?
         .file_type()
         .is_symlink()
     {
         return Err("Symbolische Verknüpfungen können nicht als Dateien verwendet werden.".into());
     }
     let validated = canonical_child(&root, &file)?;
-    if !validated.is_file() {
-        return Err("Die ausgewählte Datei ist nicht mehr vorhanden.".into());
+    if !fs::symlink_metadata(&validated)
+        .map_err(file_actions::source_access_error)?
+        .is_file()
+    {
+        return Err("Die Auswahl verweist nicht auf eine reguläre Datei.".into());
     }
     Ok(validated)
 }
@@ -1200,13 +1649,253 @@ async fn export_search_presets(app: AppHandle, contents: String) -> Result<bool,
     Ok(true)
 }
 
+// The only allowed secondary window is a fixed local asset. No caller-supplied URL.
+#[tauri::command]
+async fn open_results_window(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Trefferfenster darf nur aus dem Hauptfenster geöffnet werden.".into());
+    }
+    #[cfg(desktop)]
+    {
+        let app = window.app_handle();
+        if let Some(existing) = app.get_webview_window("results") {
+            existing.unminimize().map_err(|error| error.to_string())?;
+            return existing.set_focus().map_err(|error| error.to_string());
+        }
+        tauri::WebviewWindowBuilder::new(
+            app,
+            "results",
+            tauri::WebviewUrl::App("results.html".into()),
+        )
+        .title("DateiFinder – Treffer")
+        .inner_size(1000.0, 680.0)
+        .min_inner_size(480.0, 320.0)
+        .resizable(true)
+        .build()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+    }
+    #[cfg(not(desktop))]
+    {
+        Err("Ein eigenes Trefferfenster ist nur am Desktop verfügbar.".into())
+    }
+}
+
+#[tauri::command]
+async fn process_resources(app: AppHandle) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(window) = app.get_webview_window("main") {
+            if window.is_minimized().map_err(|error| error.to_string())? {
+                return Ok(serde_json::Value::Null);
+            }
+        }
+        tauri::async_runtime::spawn_blocking(move || {
+            let sample = app.state::<resources::ResourceSampler>().sample()?;
+            serde_json::to_value(sample).map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = app;
+        Err("Ressourcenmessung derzeit nur unter Linux verfügbar.".into())
+    }
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ResultsSelection {
+    session: String,
+    revision: u64,
+    index: u32,
+    selected: bool,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ResultsActionIntent {
+    session: String,
+    revision: u64,
+    action: String,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(untagged)]
+enum ChartFilterKey {
+    Text(String),
+    Year(i32),
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ResultsChartFilter {
+    mode: String,
+    key: ChartFilterKey,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SessionResultsChartFilter {
+    session: String,
+    filter: ResultsChartFilter,
+}
+
+impl SessionResultsChartFilter {
+    fn valid(&self) -> bool {
+        !self.session.is_empty()
+            && self.session.len() <= 100
+            && match (self.filter.mode.as_str(), &self.filter.key) {
+                ("type", ChartFilterKey::Text(key)) => {
+                    matches!(key.as_str(), "image" | "document" | "audio" | "other")
+                }
+                ("size", ChartFilterKey::Text(key)) => matches!(
+                    key.as_str(),
+                    "empty" | "small" | "medium" | "large" | "huge" | "giant" | "unknown"
+                ),
+                ("year", ChartFilterKey::Text(key)) => key == "unknown",
+                ("year" | "older", ChartFilterKey::Year(year)) => {
+                    (-300_000..=300_000).contains(year)
+                }
+                _ => false,
+            }
+    }
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ResultsPageRequest {
+    request_id: u32,
+    offset: u32,
+    selection: Option<ResultsSelection>,
+    action: Option<ResultsActionIntent>,
+    chart_filter: Option<SessionResultsChartFilter>,
+}
+
+#[tauri::command]
+async fn request_results_page(
+    window: tauri::WebviewWindow,
+    offset: u32,
+    chart_filter: Option<SessionResultsChartFilter>,
+) -> Result<serde_json::Value, String> {
+    if chart_filter.as_ref().is_some_and(|filter| !filter.valid()) {
+        return Err("Ungültiger Diagrammfilter.".into());
+    }
+    relay_results_request(window, offset, None, None, chart_filter).await
+}
+
+#[tauri::command]
+async fn request_results_selection(
+    window: tauri::WebviewWindow,
+    offset: u32,
+    selection: ResultsSelection,
+) -> Result<serde_json::Value, String> {
+    if selection.session.is_empty()
+        || selection.session.len() > 128
+        || selection.revision > 9_007_199_254_740_991
+        || selection.index >= 20_000
+        || !offset.is_multiple_of(64)
+        || selection.index < offset
+        || selection.index >= offset.saturating_add(64)
+    {
+        return Err("Ungültige Trefferauswahl.".into());
+    }
+    relay_results_request(window, offset, Some(selection), None, None).await
+}
+
+#[tauri::command]
+async fn request_results_action(
+    window: tauri::WebviewWindow,
+    offset: u32,
+    action: ResultsActionIntent,
+) -> Result<serde_json::Value, String> {
+    if action.session.is_empty()
+        || action.session.len() > 128
+        || action.revision > 9_007_199_254_740_991
+        || !matches!(action.action.as_str(), "copy" | "move" | "zip" | "trash")
+        || !offset.is_multiple_of(64)
+    {
+        return Err("Ungültige Aktionsanfrage.".into());
+    }
+    let app = window.app_handle().clone();
+    let page = relay_results_request(window, offset, None, Some(action), None).await?;
+    if page
+        .get("actionApplied")
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
+    {
+        if let Some(main) = app.get_webview_window("main") {
+            let _ = main.unminimize();
+            let _ = main.set_focus();
+        }
+    }
+    Ok(page)
+}
+
+async fn relay_results_request(
+    window: tauri::WebviewWindow,
+    offset: u32,
+    selection: Option<ResultsSelection>,
+    action: Option<ResultsActionIntent>,
+    chart_filter: Option<SessionResultsChartFilter>,
+) -> Result<serde_json::Value, String> {
+    if window.label() != "results" || offset > 20_000 {
+        return Err("Ungültige Trefferanfrage.".into());
+    }
+    let app = window.app_handle().clone();
+    let (id, receiver) = app.state::<results_broker::ResultsBroker>().begin()?;
+    if let Err(error) = app.emit_to(
+        tauri::EventTarget::webview_window("main"),
+        "results-page-request",
+        ResultsPageRequest {
+            request_id: id,
+            offset,
+            selection,
+            action,
+            chart_filter,
+        },
+    ) {
+        app.state::<results_broker::ResultsBroker>().clear(id);
+        return Err(error.to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = receiver
+            .recv_timeout(Duration::from_secs(3))
+            .map_err(|_| "Trefferfenster: Hauptfenster antwortet nicht.".to_string());
+        app.state::<results_broker::ResultsBroker>().clear(id);
+        result
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+fn respond_results_page(
+    window: tauri::WebviewWindow,
+    request_id: u32,
+    page: serde_json::Value,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Trefferantwort nur aus dem Hauptfenster.".into());
+    }
+    window
+        .app_handle()
+        .state::<results_broker::ResultsBroker>()
+        .reply(request_id, page)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "linux")]
+    let builder = builder.manage(resources::ResourceSampler::default());
+    builder
         .manage(SearchRegistry::default())
         .manage(AllowedRoots::default())
         .manage(FileActionRegistry::default())
         .manage(QuickNoteLock::default())
+        .manage(results_broker::ResultsBroker::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_store::Builder::default().build())
@@ -1214,19 +1903,35 @@ pub fn run() {
             start_search,
             cancel_search,
             platform_capabilities,
+            process_resources,
             pick_search_root,
             inspect_saved_root,
             restore_saved_root,
             open_file,
             reveal_file,
             preview_text,
+            preview_image,
             export_results,
             append_quick_note,
             import_search_presets,
             export_search_presets,
             execute_file_action,
+            recover_trashed_copy,
             cancel_file_action,
+            open_results_window,
+            request_results_page,
+            request_results_selection,
+            request_results_action,
+            respond_results_page,
         ])
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                #[cfg(desktop)]
+                if let Some(results) = window.app_handle().get_webview_window("results") {
+                    let _ = results.close();
+                }
+            }
+        })
         .run(tauri::generate_context!())
         .expect("DateiFinder konnte nicht gestartet werden");
 }
@@ -1260,6 +1965,179 @@ mod tests {
         let path = std::env::temp_dir().join(format!("dateifinder-{name}-{nonce}"));
         fs::create_dir_all(&path).expect("create temp test dir");
         path
+    }
+
+    #[test]
+    fn builtins_match_extensions_and_camera_patterns() {
+        use super::{matches_builtin, BuiltinPreset};
+        let root = std::path::Path::new("/chosen");
+        let matches = |preset, relative: &str, extension| {
+            matches_builtin(preset, root, &root.join(relative), extension)
+        };
+        assert!(matches(BuiltinPreset::Pdf, "rechnung.PDF", "PDF"));
+        assert!(!matches(BuiltinPreset::Pdf, "pdf-notes.txt", "txt"));
+        assert!(matches(BuiltinPreset::CameraPhotos, "IMG_001.JPG", "JPG"));
+        assert!(matches(BuiltinPreset::CameraPhotos, "IMG_001.HEIC", "HEIC"));
+        assert!(matches(
+            BuiltinPreset::CameraPhotos,
+            "DCIM/capture.CR3",
+            "CR3"
+        ));
+        assert!(matches(BuiltinPreset::AllImages, "raw.NEF", "NEF"));
+        assert!(matches(BuiltinPreset::CameraPhotos, "DSCN1234.jpg", "jpg"));
+        assert!(matches(
+            BuiltinPreset::CameraPhotos,
+            "Pictures/holiday.png",
+            "png"
+        ));
+        assert!(matches(
+            BuiltinPreset::CameraPhotos,
+            "DCIM/100MEDIA/a.jpg",
+            "jpg"
+        ));
+        assert!(!matches(BuiltinPreset::CameraPhotos, "IMG_001.txt", "txt"));
+        assert!(!matches(
+            BuiltinPreset::CameraPhotos,
+            "picturesque/a.png",
+            "png"
+        ));
+        assert!(!matches(
+            BuiltinPreset::CameraPhotos,
+            "Pictures/icon.svg",
+            "svg"
+        ));
+        assert!(matches(BuiltinPreset::AllImages, "icon.svg", "svg"));
+        assert!(matches(BuiltinPreset::Audio, "sound.wav", "wav"));
+        assert!(matches(BuiltinPreset::Documents, "letter.odt", "odt"));
+    }
+
+    #[test]
+    fn result_metadata_uses_real_creation_owner_and_parent() {
+        let root = temp_test_dir("result-metadata");
+        let path = root.join("a.pdf");
+        fs::write(&path, b"example").unwrap();
+        let metadata = fs::metadata(&path).unwrap();
+        let entry = super::file_entry(&path, &metadata);
+        let expected = metadata
+            .created()
+            .ok()
+            .and_then(|value| value.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_millis());
+        assert_eq!(entry.created_at, expected);
+        assert_eq!(entry.folder_key, encode_path(&root));
+        assert_eq!(entry.folder_path, root.to_string_lossy());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(entry.owner_uid, Some(metadata.uid()));
+        }
+        #[cfg(not(unix))]
+        assert_eq!(entry.owner_uid, None);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn builtin_metadata_profiles_have_exact_bounds() {
+        use super::{
+            matches_builtin_metadata, BuiltinPreset, LARGE_FILE_BYTES, OLD_AGE, RECENT_AGE,
+        };
+        use std::time::Duration;
+
+        let reference = std::time::UNIX_EPOCH + OLD_AGE + Duration::from_secs(10);
+        let matches =
+            |preset, size, modified| matches_builtin_metadata(preset, size, modified, reference);
+        assert!(!matches(
+            BuiltinPreset::LargeFiles,
+            LARGE_FILE_BYTES - 1,
+            None
+        ));
+        assert!(matches(BuiltinPreset::LargeFiles, LARGE_FILE_BYTES, None));
+        assert!(matches(
+            BuiltinPreset::RecentlyModified,
+            0,
+            Some(reference - RECENT_AGE)
+        ));
+        assert!(!matches(
+            BuiltinPreset::RecentlyModified,
+            0,
+            Some(reference - RECENT_AGE - Duration::from_nanos(1))
+        ));
+        assert!(matches(
+            BuiltinPreset::LongUnchanged,
+            0,
+            Some(reference - OLD_AGE)
+        ));
+        assert!(!matches(
+            BuiltinPreset::LongUnchanged,
+            0,
+            Some(reference - OLD_AGE + Duration::from_nanos(1))
+        ));
+        for preset in [
+            BuiltinPreset::RecentlyModified,
+            BuiltinPreset::LongUnchanged,
+        ] {
+            assert!(!matches(preset, 0, None));
+            assert!(!matches(
+                preset,
+                0,
+                Some(reference + Duration::from_secs(1))
+            ));
+        }
+    }
+
+    #[test]
+    fn builtin_large_file_scan_filters_before_result_count() {
+        use super::{BuiltinPreset, LARGE_FILE_BYTES};
+        let root = temp_test_dir("large-builtin");
+        fs::write(root.join("small.bin"), b"a").unwrap();
+        let large = fs::File::create(root.join("large.bin")).unwrap();
+        large.set_len(LARGE_FILE_BYTES).unwrap();
+        drop(large);
+        let cancelled = AtomicBool::new(false);
+        let types = HashSet::new();
+        let outcome = scan_directory(
+            root.clone(),
+            ScanFilters {
+                tokens: &[],
+                match_mode: MatchMode::All,
+                file_types: &types,
+                search_contents: false,
+                builtin_preset: Some(BuiltinPreset::LargeFiles),
+            },
+            2,
+            10,
+            &cancelled,
+            |_| {},
+        );
+        assert_eq!(outcome.result_count, 1);
+        assert!(!outcome.limit_reached);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn builtin_scan_respects_result_cap_and_cancel() {
+        use super::BuiltinPreset;
+        let root = temp_test_dir("builtin");
+        fs::write(root.join("a.pdf"), b"a").unwrap();
+        fs::write(root.join("b.PDF"), b"b").unwrap();
+        fs::write(root.join("pdf.txt"), b"c").unwrap();
+        let cancelled = AtomicBool::new(false);
+        let types = HashSet::new();
+        let filters = || ScanFilters {
+            tokens: &[],
+            match_mode: MatchMode::All,
+            file_types: &types,
+            search_contents: false,
+            builtin_preset: Some(BuiltinPreset::Pdf),
+        };
+        let outcome = scan_directory(root.clone(), filters(), 2, 1, &cancelled, |_| {});
+        assert_eq!(outcome.result_count, 1);
+        assert!(outcome.limit_reached);
+        cancelled.store(true, Ordering::Relaxed);
+        let outcome = scan_directory(root.clone(), filters(), 2, 10, &cancelled, |_| {});
+        assert!(outcome.cancelled);
+        assert_eq!(outcome.result_count, 0);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -1336,6 +2214,7 @@ mod tests {
                 match_mode: MatchMode::All,
                 file_types: &HashSet::new(),
                 search_contents: false,
+                builtin_preset: None,
             },
             2,
             3,
@@ -1370,6 +2249,7 @@ mod tests {
                 match_mode: MatchMode::All,
                 file_types: &HashSet::new(),
                 search_contents: false,
+                builtin_preset: None,
             },
             500,
             1_000,
@@ -1399,6 +2279,7 @@ mod tests {
                 match_mode: MatchMode::All,
                 file_types: &HashSet::new(),
                 search_contents: false,
+                builtin_preset: None,
             },
             2,
             10,
@@ -1426,6 +2307,7 @@ mod tests {
                 match_mode: MatchMode::All,
                 file_types: &HashSet::new(),
                 search_contents: false,
+                builtin_preset: None,
             },
             2,
             10,
@@ -1491,6 +2373,7 @@ mod tests {
                 match_mode: MatchMode::Any,
                 file_types: &types,
                 search_contents: false,
+                builtin_preset: None,
             },
             10,
             100,
@@ -1534,6 +2417,7 @@ mod tests {
                 match_mode: MatchMode::All,
                 file_types: &HashSet::new(),
                 search_contents: true,
+                builtin_preset: None,
             },
             10,
             100,

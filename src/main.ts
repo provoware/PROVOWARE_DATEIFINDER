@@ -4,17 +4,33 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { LazyStore } from "@tauri-apps/plugin-store";
-import { addFindingsBatch, createFindingsStats, insightGroups, type InsightMode } from "./findings-insights";
+import { addFindingsBatch, createFindingsStats, detachedFindingsSummary, insightGroups, type InsightMode } from "./findings-insights";
 import { formatDate, formatResultRowDate } from "./date-format";
 import { MAX_PRESETS, isSearchQueryWithinTokenLimit, isTheme, isValidPresetContent, normalizeZoom, parsePresets, presetNameKey, type SearchPreset, type Theme } from "./preferences";
 import { isSearchQueryWithinByteLimit } from "./search-query";
 import { validActionName } from "./file-action-names";
 import { formatExportLine } from "./export-lines";
 import { toggleAllResults } from "./result-selection";
+import { isFolderCountSort, mergeSortedResults, sortResults, type SortMode } from "./result-sort";
+import { startResourceMonitor, type ResourceSample } from "./resource-monitor";
+import { installWindowResize, type ResizeDirection } from "./window-resize";
+import { installPreviewSplitter } from "./preview-splitter";
+import { createResultWindowState } from "./result-window-state";
+import { readResultWindowPage } from "./result-window-page";
+import { filterChartRows, parseSessionChartFilter, projectFolderSummary, type DetachedFolderSummary } from "./result-insight-filter";
+import { resolveResultWindowSelection } from "./result-window-selection";
+import { detachedActionAvailability, resolveDetachedAction, type DetachedActionContext } from "./result-window-action";
 
-type SortMode = "name-asc" | "name-desc" | "size-desc" | "modified-desc";
 type MatchMode = "all" | "any";
 type FileKind = "image" | "document" | "audio" | "text";
+const builtinPresets = {
+  "camera-photos": "Kamerafotos", "all-images": "Alle Bilder", pdf: "Nur PDF",
+  audio: "Alle Audiodateien", documents: "Alle Dokumente",
+  "large-files": "Ab 100 MB", "recently-modified": "Geändert: letzte 7 Tage",
+  "long-unchanged": "Unverändert: ab 365 Tagen",
+} as const;
+type BuiltinPreset = keyof typeof builtinPresets;
+let activeBuiltinPreset: BuiltinPreset | null = null;
 
 interface PlatformCapabilities {
   platform: string;
@@ -30,9 +46,14 @@ interface FileEntry {
   displayName: string;
   path: string;
   pathKey: string;
+  fileIdentity?: string | null;
   extension: string;
   sizeBytes: number;
   modifiedAt: number | null;
+  createdAt?: number | null;
+  ownerUid?: number | null;
+  folderPath?: string;
+  folderKey?: string;
   kind: string;
 }
 
@@ -40,6 +61,7 @@ interface SearchRequest {
   sessionId: string;
   rootPathKey: string;
   query: string;
+  builtinPreset?: BuiltinPreset;
   matchMode: MatchMode;
   fileTypes: FileKind[];
   searchContents: boolean;
@@ -76,12 +98,13 @@ interface SearchCancelledPayload {
   sessionId: string;
 }
 
-type FileActionKind = "copy" | "move" | "zip";
+type FileActionKind = "copy" | "move" | "zip" | "trash";
 
 interface FileActionRequest {
   sessionId: string;
   rootPathKey: string;
   pathKeys: string[];
+  expectedIdentities: (string | null)[];
   action: FileActionKind;
   newFolderName: string | null;
   archiveName: string | null;
@@ -90,6 +113,7 @@ interface FileActionRequest {
 interface FileActionResult {
   completed: number;
   destination: string;
+  recoveryAvailable?: boolean;
 }
 
 interface FileActionProgress {
@@ -159,60 +183,6 @@ const initialState: AppState = {
   },
 };
 
-function compareResults(mode: SortMode): (a: FileEntry, b: FileEntry) => number {
-  const byName = (a: FileEntry, b: FileEntry) =>
-    a.displayName.localeCompare(b.displayName, "de", { numeric: true, sensitivity: "base" });
-
-  switch (mode) {
-    case "name-asc":
-      return byName;
-    case "name-desc":
-      return (a, b) => byName(b, a);
-    case "size-desc":
-      return (a, b) => b.sizeBytes - a.sizeBytes || byName(a, b);
-    case "modified-desc":
-      return (a, b) => (b.modifiedAt ?? 0) - (a.modifiedAt ?? 0) || byName(a, b);
-  }
-}
-
-function sortResults(items: FileEntry[], mode: SortMode): FileEntry[] {
-  return [...items].sort(compareResults(mode));
-}
-
-function mergeSortedResults(existing: FileEntry[], incoming: FileEntry[], mode: SortMode): FileEntry[] {
-  if (existing.length === 0) return sortResults(incoming, mode);
-  if (incoming.length === 0) return existing;
-
-  const compare = compareResults(mode);
-  const right = sortResults(incoming, mode);
-  const merged = new Array<FileEntry>(existing.length + right.length);
-  let leftIndex = 0;
-  let rightIndex = 0;
-  let targetIndex = 0;
-
-  while (leftIndex < existing.length && rightIndex < right.length) {
-    const leftItem = existing[leftIndex]!;
-    const rightItem = right[rightIndex]!;
-    if (compare(leftItem, rightItem) <= 0) {
-      merged[targetIndex++] = leftItem;
-      leftIndex += 1;
-    } else {
-      merged[targetIndex++] = rightItem;
-      rightIndex += 1;
-    }
-  }
-  while (leftIndex < existing.length) {
-    merged[targetIndex++] = existing[leftIndex]!;
-    leftIndex += 1;
-  }
-  while (rightIndex < right.length) {
-    merged[targetIndex++] = right[rightIndex]!;
-    rightIndex += 1;
-  }
-
-  return merged;
-}
-
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "–";
   if (bytes < 1024) return `${bytes} B`;
@@ -239,7 +209,11 @@ interface SearchListeners {
 }
 
 interface BrowserTestAdapter {
+  openResultsWindow(): Promise<void>;
   getPlatformCapabilities(): Promise<PlatformCapabilities>;
+  processResources(): Promise<ResourceSample>;
+  resourceWindowVisible(): Promise<boolean>;
+  startResizeDragging(direction: ResizeDirection): Promise<void>;
   pickDirectory(): Promise<PickedRoot | null>;
   startSearch(request: SearchRequest): Promise<void>;
   cancelSearch(sessionId: string): Promise<void>;
@@ -247,6 +221,7 @@ interface BrowserTestAdapter {
   inspectSavedRoot(path: string): Promise<boolean>;
   restoreSavedRoot(path: string): Promise<PickedRoot>;
   previewText(rootPathKey: string, pathKey: string): Promise<string>;
+  previewImage(rootPathKey: string, pathKey: string): Promise<ArrayBuffer>;
   importSearchPresets(): Promise<string | null>;
   exportSearchPresets(contents: string): Promise<boolean>;
   executeFileAction(request: FileActionRequest): Promise<FileActionResult | null>;
@@ -289,6 +264,11 @@ async function previewText(rootPathKey: string, pathKey: string): Promise<string
   return invoke<string>("preview_text", { rootPathKey, pathKey });
 }
 
+async function previewImage(rootPathKey: string, pathKey: string): Promise<ArrayBuffer> {
+  if (browserTestAdapter?.previewImage) return browserTestAdapter.previewImage(rootPathKey, pathKey);
+  return invoke<ArrayBuffer>("preview_image", { rootPathKey, pathKey });
+}
+
 async function importSearchPresets(): Promise<string | null> {
   if (browserTestAdapter?.importSearchPresets) return browserTestAdapter.importSearchPresets();
   return invoke<string | null>("import_search_presets");
@@ -321,7 +301,7 @@ async function cancelFileAction(sessionId: string): Promise<void> {
 
 async function listenFileActionProgress(listener: (payload: FileActionProgress) => void): Promise<UnlistenFn> {
   if (browserTestAdapter?.listenFileActionProgress) return browserTestAdapter.listenFileActionProgress(listener);
-  return listen<FileActionProgress>("file-action-progress", ({ payload }) => listener(payload));
+  return listen<FileActionProgress>("file-action-progress", ({ payload }) => listener(payload), { target: { kind: "WebviewWindow", label: "main" } });
 }
 
 async function openFile(rootPathKey: string, pathKey: string): Promise<void> {
@@ -364,10 +344,10 @@ async function saveMatchMode(mode: MatchMode): Promise<void> {
 async function listenSearchEvents(listeners: SearchListeners): Promise<UnlistenFn[]> {
   if (browserTestAdapter?.listenSearchEvents) return browserTestAdapter.listenSearchEvents(listeners);
   return Promise.all([
-    listen<SearchBatchPayload>("search-batch", ({ payload }) => listeners.onBatch(payload)),
-    listen<SearchProgressPayload>("search-progress", ({ payload }) => listeners.onProgress(payload)),
-    listen<SearchFinishedPayload>("search-finished", ({ payload }) => listeners.onFinished(payload)),
-    listen<SearchCancelledPayload>("search-cancelled", ({ payload }) => listeners.onCancelled(payload)),
+    listen<SearchBatchPayload>("search-batch", ({ payload }) => listeners.onBatch(payload), { target: { kind: "WebviewWindow", label: "main" } }),
+    listen<SearchProgressPayload>("search-progress", ({ payload }) => listeners.onProgress(payload), { target: { kind: "WebviewWindow", label: "main" } }),
+    listen<SearchFinishedPayload>("search-finished", ({ payload }) => listeners.onFinished(payload), { target: { kind: "WebviewWindow", label: "main" } }),
+    listen<SearchCancelledPayload>("search-cancelled", ({ payload }) => listeners.onCancelled(payload), { target: { kind: "WebviewWindow", label: "main" } }),
   ]);
 }
 
@@ -387,20 +367,36 @@ const state: AppState = structuredClone(initialState);
 state.selectedIds = new Set<string>();
 state.fileTypes = new Set<FileKind>();
 
+// A detached view reads the main state, never a cloned full result list.
+const resultWindowState = createResultWindowState(() => ({
+  rows: state.results, selectedIds: state.selectedIds, previewId: state.previewId,
+  searching: state.searching, limitReached: state.limitReached,
+}), () => crypto.randomUUID());
+
 const SEARCH_RESULT_LIMIT = 20_000;
 const VIRTUAL_OVERSCAN_ROWS = 8;
 const DEFAULT_RESULT_ROW_HEIGHT = 40;
 let resultRenderScheduled = false;
 let virtualRenderScheduled = false;
 let progressTimer: number | null = null;
+let liveStatisticsEnabled = false;
+let resourceMonitor: ReturnType<typeof startResourceMonitor> | null = null;
 let findingsStats = createFindingsStats();
+let folderSummaryCache: { session: string; revision: number; summary: DetachedFolderSummary | null } | null = null;
 let insightsMode: InsightMode = "type";
 let insightsOpen = false;
 let searchPresets: SearchPreset[] = [];
 let currentZoom = 1;
 let lastPreviewRequest = "";
+let previewGeneration = 0;
+let imageUrl: string | null = null;
+let imageFailure: { caption: string; detail: string } | null = null;
+let imageWorking = false;
+let pendingImage: { root: string; path: string; mime: string; generation: number } | null = null;
 let selectedAction: FileActionKind = "copy";
+let actionTarget: { root: string; files: FileEntry[] } | null = null;
 let activeFileActionSession: string | null = null;
+let recoveryTarget: { root: string; sessionId: string } | null = null;
 
 function byId<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -436,6 +432,8 @@ const ui = {
   fileActionDescription: byId<HTMLElement>("file-action-description"),
   fileActionSummary: byId<HTMLElement>("file-action-summary"),
   fileActionCreateFolder: byId<HTMLInputElement>("file-action-create-folder"),
+  fileActionCreateFolderLabel: byId<HTMLElement>("file-action-create-folder-label"),
+  fileActionSafety: byId<HTMLElement>("file-action-safety"),
   fileActionFolderLabel: byId<HTMLElement>("file-action-folder-label"),
   fileActionFolderName: byId<HTMLInputElement>("file-action-folder-name"),
   fileActionArchiveLabel: byId<HTMLElement>("file-action-archive-label"),
@@ -446,7 +444,9 @@ const ui = {
   fileActionFeedback: byId<HTMLElement>("file-action-feedback"),
   fileActionStart: byId<HTMLButtonElement>("file-action-start"),
   fileActionCancel: byId<HTMLButtonElement>("file-action-cancel"),
+  fileActionRecover: byId<HTMLButtonElement>("file-action-recover"),
   insightsToggle: byId<HTMLButtonElement>("insights-toggle"),
+  openResultsWindow: byId<HTMLButtonElement>("open-results-window"),
   insightsPanel: byId<HTMLElement>("insights-panel"),
   insightsMode: byId<HTMLSelectElement>("insights-mode"),
   insightsTotal: byId<HTMLElement>("insights-total"),
@@ -478,6 +478,7 @@ const ui = {
   settingsMatch: byId<HTMLSelectElement>("settings-match-select"),
   settingsZoom: byId<HTMLSelectElement>("settings-zoom"),
   settingsContentSearch: byId<HTMLInputElement>("settings-content-search"),
+  settingsLiveStatistics: byId<HTMLInputElement>("settings-live-statistics"),
   presetsQuick: byId<HTMLButtonElement>("presets-quick"),
   presetName: byId<HTMLInputElement>("preset-name"),
   presetSelect: byId<HTMLSelectElement>("preset-select"),
@@ -496,13 +497,20 @@ const ui = {
   searchHelp: byId<HTMLDialogElement>("search-help-dialog"),
   previewName: byId<HTMLElement>("preview-name"),
   previewVisual: byId<HTMLElement>("preview-visual"),
+  imagePreview: byId<HTMLImageElement>("image-preview"),
   textPreview: byId<HTMLElement>("text-preview"),
   previewSummary: byId<HTMLElement>("preview-summary"),
   previewPath: byId<HTMLElement>("preview-path"),
   copyPath: byId<HTMLButtonElement>("copy-path"),
   previewSize: byId<HTMLElement>("preview-size"),
   previewModified: byId<HTMLElement>("preview-modified"),
+  previewCreated: byId<HTMLElement>("preview-created"),
+  previewOwner: byId<HTMLElement>("preview-owner"),
   previewKind: byId<HTMLElement>("preview-kind"),
+  previewActions: byId<HTMLElement>("preview-actions"),
+  previewCopy: byId<HTMLButtonElement>("preview-copy"),
+  previewMove: byId<HTMLButtonElement>("preview-move"),
+  previewTrash: byId<HTMLButtonElement>("preview-trash"),
 };
 
 function setStatus(
@@ -553,7 +561,8 @@ function renderPresets(selectedName?: string): void {
   ui.presetDelete.disabled = !ui.presetSelect.value;
   ui.presetExport.disabled = searchPresets.length === 0;
   ui.presetSave.disabled = state.searching;
-  ui.presetsQuick.hidden = searchPresets.length === 0;
+  // Keep the reference empty layout; show quick access once a root is approved.
+  ui.presetsQuick.hidden = !state.sourcePathKey && searchPresets.length === 0;
 }
 
 async function persistPresets(): Promise<void> {
@@ -599,6 +608,7 @@ function renderSearchOptions(): void {
   ui.settingsMatch.disabled = state.searching;
   ui.settingsTheme.value = state.theme;
   ui.settingsContentSearch.checked = state.searchContents;
+  ui.settingsLiveStatistics.checked = liveStatisticsEnabled;
   ui.settingsContentSearch.disabled = state.searching;
   ui.searchScopeNote.textContent = state.searchContents
     ? "Dateinamen + Textdateien bis 256 KB"
@@ -619,13 +629,32 @@ function renderMetrics(): void {
     ? Math.round(state.scannedCount / (state.elapsedMs / 1_000)).toLocaleString("de-DE")
     : "–";
   const types = [...state.fileTypes].map((kind) => kindLabels[kind]);
-  ui.metricFilter.textContent = types.length > 0 ? types.join(", ") : "Alle Typen";
+  ui.metricFilter.textContent = activeBuiltinPreset ? builtinPresets[activeBuiltinPreset] : types.length > 0 ? types.join(", ") : "Alle Typen";
   ui.metricFilter.title = `${ui.metricFilter.textContent} · ${state.matchMode === "all" ? "alle Wörter" : "mindestens ein Wort"}`;
-  if (state.searchContents) ui.metricFilter.title += " · Inhaltssuche aktiv (Text bis 256 KB)";
+  if (activeBuiltinPreset) ui.metricFilter.title = `Schnellvorlage: ${builtinPresets[activeBuiltinPreset]} · keine Inhaltssuche`;
+  else if (state.searchContents) ui.metricFilter.title += " · Inhaltssuche aktiv (Text bis 256 KB)";
+}
+
+function setLiveStatistics(enabled: boolean): void {
+  if (liveStatisticsEnabled === enabled) return;
+  liveStatisticsEnabled = enabled;
+  findingsStats = createFindingsStats();
+  folderSummaryCache = null;
+  insightsOpen = enabled && window.matchMedia("(min-width: 1200px)").matches;
+  if (enabled) addFindingsBatch(findingsStats, state.results);
+  else {
+    ui.insightsChart.replaceChildren();
+    ui.insightsLegend.replaceChildren();
+    ui.insightsTotal.textContent = "0 Treffer";
+    ui.insightsChart.setAttribute("aria-label", "Statistik deaktiviert");
+  }
+  resourceMonitor?.setEnabled(enabled);
+  renderInsights();
+  scheduleVirtualRender();
 }
 
 function renderInsights(): void {
-  const hasFindings = findingsStats.total > 0;
+  const hasFindings = liveStatisticsEnabled && findingsStats.total > 0;
   ui.insightsToggle.hidden = !hasFindings;
   ui.insightsToggle.setAttribute("aria-expanded", String(hasFindings && insightsOpen));
   ui.insightsPanel.hidden = !hasFindings || !insightsOpen;
@@ -694,10 +723,76 @@ function selectedFiles(): FileEntry[] {
   return state.results.filter((item) => state.selectedIds.has(item.id));
 }
 
+function clearImagePreview(): void {
+  ui.imagePreview.hidden = true;
+  ui.imagePreview.onload = null;
+  ui.imagePreview.onerror = null;
+  ui.imagePreview.removeAttribute("src");
+  if (imageUrl) URL.revokeObjectURL(imageUrl);
+  imageUrl = null;
+}
+
+function changePreviewRequest(key: string): boolean {
+  if (lastPreviewRequest === key) return false;
+  lastPreviewRequest = key;
+  previewGeneration += 1;
+  pendingImage = null;
+  imageFailure = null;
+  clearImagePreview();
+  return true;
+}
+
+function showImageFailure(caption: string, detail: string): void {
+  imageFailure = { caption, detail };
+  renderPreview();
+}
+
+async function drainImagePreview(): Promise<void> {
+  if (imageWorking) return;
+  imageWorking = true;
+  try {
+    while (pendingImage) {
+      const request = pendingImage;
+      pendingImage = null;
+      try {
+        const bytes = await previewImage(request.root, request.path);
+        if (request.generation !== previewGeneration) continue;
+        if (!(bytes instanceof ArrayBuffer) || bytes.byteLength === 0 || bytes.byteLength > 4 * 1024 * 1024) {
+          throw new Error("Ungültige Bilddaten.");
+        }
+        const url = URL.createObjectURL(new Blob([bytes], { type: request.mime }));
+        imageUrl = url;
+        ui.imagePreview.onload = () => {
+          if (request.generation !== previewGeneration || imageUrl !== url) return;
+          ui.imagePreview.hidden = false;
+          ui.previewVisual.hidden = true;
+        };
+        ui.imagePreview.onerror = () => {
+          if (request.generation !== previewGeneration || imageUrl !== url) return;
+          clearImagePreview();
+          showImageFailure("Bild nicht lesbar", "Bild nicht lesbar");
+        };
+        ui.imagePreview.src = url;
+      } catch (error) {
+        if (request.generation !== previewGeneration) continue;
+        showImageFailure("Bildvorschau nicht verfügbar", safeMessage(error));
+      }
+    }
+  } finally {
+    imageWorking = false;
+  }
+}
+
 function renderPreview(): void {
   const file = currentPreview();
+  ui.previewActions.hidden = !file;
+  const canAct = Boolean(file && state.sourcePathKey && state.platform.canPickFolder && !state.searching && !state.fileActionBusy);
+  ui.previewCopy.disabled = !canAct;
+  ui.previewMove.disabled = !canAct;
+  ui.previewTrash.hidden = state.platform.platform !== "linux";
+  ui.previewTrash.disabled = !canAct || !file?.fileIdentity;
   if (!file) {
-    lastPreviewRequest = "";
+    changePreviewRequest("");
     ui.previewVisual.hidden = false;
     ui.textPreview.hidden = true;
     ui.textPreview.textContent = "";
@@ -710,6 +805,8 @@ function renderPreview(): void {
     ui.copyPath.hidden = true;
     ui.previewSize.textContent = "–";
     ui.previewModified.textContent = "–";
+    ui.previewCreated.parentElement!.hidden = true;
+    ui.previewOwner.parentElement!.hidden = true;
     ui.previewKind.textContent = "–";
     return;
   }
@@ -726,31 +823,44 @@ function renderPreview(): void {
   ui.copyPath.hidden = false;
   ui.previewSize.textContent = formatBytes(file.sizeBytes);
   ui.previewModified.textContent = formatDate(file.modifiedAt);
+  ui.previewCreated.parentElement!.hidden = false;
+  ui.previewOwner.parentElement!.hidden = false;
+  ui.previewCreated.textContent = formatDate(file.createdAt ?? null);
+  ui.previewOwner.textContent = file.ownerUid == null ? "Unbekannt" : `UID ${file.ownerUid}`;
   ui.previewKind.textContent = file.extension ? file.extension.toUpperCase() : file.kind;
 
   const previewable = new Set(["txt", "md", "csv", "json", "log", "ini", "toml", "yaml", "yml", "xml", "html", "htm", "css", "js", "ts", "py", "rs", "sh", "conf"])
     .has(file.extension.toLowerCase());
-  ui.previewVisual.hidden = previewable;
+  const extension = file.extension.toLowerCase();
+  const imageMime = extension === "png" ? "image/png" : ["jpg", "jpeg"].includes(extension) ? "image/jpeg" : null;
+  const rootKey = state.sourcePathKey;
+  const requestKey = rootKey ? JSON.stringify([rootKey, file.pathKey, file.sizeBytes, file.modifiedAt, extension]) : "";
+  const changed = changePreviewRequest(requestKey);
+  ui.previewVisual.hidden = previewable || !ui.imagePreview.hidden;
   ui.textPreview.hidden = !previewable;
-  if (previewable && state.sourcePathKey) {
-    const rootKey = state.sourcePathKey;
-    const requestKey = `${rootKey}|${file.pathKey}`;
-    if (lastPreviewRequest !== requestKey) {
-      lastPreviewRequest = requestKey;
+  if (imageFailure) {
+    ui.previewVisual.dataset.caption = imageFailure.caption;
+    ui.previewSummary.textContent += " · " + imageFailure.detail;
+  }
+  if (previewable && rootKey) {
+    if (changed) {
+      const generation = previewGeneration;
       ui.textPreview.textContent = "Textvorschau wird geladen …";
       void previewText(rootKey, file.pathKey).then((content) => {
-        if (lastPreviewRequest !== requestKey) return;
+        if (generation !== previewGeneration) return;
         ui.textPreview.textContent = content.length > 20_000
-          ? `${content.slice(0, 20_000)}\n\n… Vorschau auf 20.000 Zeichen gekürzt.`
+          ? content.slice(0, 20_000) + "\n\n… Vorschau auf 20.000 Zeichen gekürzt."
           : content || "Diese Datei ist leer.";
       }).catch((error) => {
-        if (lastPreviewRequest === requestKey) ui.textPreview.textContent = `Textvorschau nicht verfügbar: ${safeMessage(error)}`;
+        if (generation === previewGeneration) ui.textPreview.textContent = "Textvorschau nicht verfügbar: " + safeMessage(error);
       });
     }
   } else {
-    // Beim Wechsel zu Nicht-Text das veraltete Vorschaumerkmal löschen.
-    lastPreviewRequest = "";
     ui.textPreview.textContent = "";
+    if (imageMime && rootKey && changed) {
+      pendingImage = { root: rootKey, path: file.pathKey, mime: imageMime, generation: previewGeneration };
+      void drainImagePreview();
+    }
   }
 }
 
@@ -880,6 +990,7 @@ function renderVisibleResultRows(): void {
       if (targetIndex === null) return;
       event.preventDefault();
       state.previewId = state.results[targetIndex]?.id ?? state.previewId;
+      resultWindowState.invalidate();
       focusResultAt(targetIndex);
     });
 
@@ -894,7 +1005,40 @@ function renderVisibleResultRows(): void {
   }
 }
 
+let openingResultsWindow = false;
+
+function canOpenResultsWindow(): boolean {
+  return ["linux", "windows", "macos"].includes(state.platform.platform.toLowerCase())
+    && (!browserTestAdapter || Boolean(browserTestAdapter.openResultsWindow))
+    && state.results.length > 0;
+}
+
+function renderResultsWindowButton(): void {
+  const available = canOpenResultsWindow();
+  ui.openResultsWindow.hidden = !available;
+  ui.openResultsWindow.disabled = !available || openingResultsWindow;
+}
+
+async function openDetachedResults(): Promise<void> {
+  if (!canOpenResultsWindow() || openingResultsWindow) return;
+  openingResultsWindow = true;
+  renderResultsWindowButton();
+  try {
+    if (browserTestAdapter?.openResultsWindow) await browserTestAdapter.openResultsWindow();
+    else await invoke("open_results_window");
+  } catch (error) {
+    setStatus("Trefferfenster nicht geöffnet", safeMessage(error), "warning");
+  } finally {
+    openingResultsWindow = false;
+    renderResultsWindowButton();
+  }
+}
+
 function renderResults(): void {
+  renderResultsWindowButton();
+
+  // Synchronous selection/sort/action changes are published at render.
+  resultWindowState.invalidate();
   const limitSuffix = state.limitReached ? " · begrenzt" : "";
   ui.resultCount.textContent = `(${state.results.length} ${state.results.length === 1 ? "Datei" : "Dateien"}${limitSuffix})`;
   renderVisibleResultRows();
@@ -954,6 +1098,8 @@ function scheduleVirtualRender(): void {
 }
 
 function render(): void {
+  ui.presetsQuick.hidden = !state.sourcePathKey && searchPresets.length === 0;
+  ui.presetsQuick.disabled = state.searching || state.fileActionBusy;
   document.body.dataset.theme = state.theme;
   ui.theme.value = state.theme;
   ui.sourceLabel.textContent = state.sourceLabel;
@@ -963,16 +1109,42 @@ function render(): void {
   renderResults();
 }
 
-function showFileAction(kind: FileActionKind): void {
-  const selected = selectedFiles();
-  if (!selected.length || selected.length > 100 || state.searching || state.fileActionBusy || !state.sourcePathKey) return;
+function detachedActionContext(): DetachedActionContext {
+  const snapshot = resultWindowState.describe();
+  const preview = currentPreview();
+  return {
+    session: snapshot.session, revision: snapshot.revision,
+    searching: state.searching, fileActionBusy: state.fileActionBusy,
+    dialogOpen: ui.fileActionDialog.open || ui.settingsDialog.open,
+    hasRoot: Boolean(state.sourcePathKey), canPickFolder: state.platform.canPickFolder,
+    platform: state.platform.platform, selectedCount: selectedFiles().length,
+    previewIsSelected: Boolean(preview && state.selectedIds.has(preview.id)),
+    previewHasIdentity: Boolean(preview?.fileIdentity),
+  };
+}
+
+function showFileAction(kind: FileActionKind, previewOnly = false): void {
+  const preview = previewOnly ? currentPreview() : null;
+  const selected = previewOnly ? (preview ? [preview] : []) : selectedFiles();
+  if (!selected.length || selected.length > 100 || state.searching || state.fileActionBusy || !state.sourcePathKey || !state.platform.canPickFolder || ui.fileActionDialog.open) return;
+  if (kind === "trash" && (!previewOnly || !preview?.fileIdentity || state.platform.platform !== "linux")) return;
+  recoveryTarget = null;
+  ui.fileActionRecover.hidden = true;
   selectedAction = kind;
-  ui.fileActionTitle.textContent = kind === "copy" ? "Dateien kopieren" : kind === "move" ? "Dateien verschieben" : "ZIP-Archiv erstellen";
-  ui.fileActionDescription.textContent = kind === "move"
-    ? "Quellen werden erst nach erfolgreicher Kopie und Nachprüfung entfernt."
+  actionTarget = { root: state.sourcePathKey, files: [...selected] };
+  ui.fileActionTitle.textContent = kind === "trash" ? "In Papierkorb verschieben" : kind === "copy" ? "Dateien kopieren" : kind === "move" ? "Dateien verschieben" : "ZIP-Archiv erstellen";
+  ui.fileActionDescription.textContent = kind === "trash"
+    ? "Nur die angezeigte Datei wird in den Systempapierkorb verschoben."
+    : kind === "move" ? "Quellen werden erst nach erfolgreicher Kopie und Nachprüfung entfernt."
     : "Die Originaldateien bleiben erhalten.";
+  ui.fileActionCreateFolderLabel.hidden = kind === "trash";
+  ui.fileActionSafety.textContent = kind === "trash"
+    ? "Kein endgültiges Löschen. Wiederherstellung im Papierkorb des Dateimanagers. Wenn der Datenträger keinen Papierkorb unterstützt, wird abgebrochen."
+    : "✓ Prüfung vor und nach dem Kopieren · Keine vorhandene Datei wird überschrieben · Temporäre Daten werden bei Fehlern entfernt. Bei Verschieben wird die Quelle erst nach erfolgreicher Prüfung gelöscht.";
   const totalBytes = selected.reduce((sum, file) => sum + file.sizeBytes, 0);
-  ui.fileActionSummary.textContent = `${selected.length.toLocaleString("de-DE")} Dateien · ${formatBytes(totalBytes)} · max. 8 GB je Aktion`;
+  ui.fileActionSummary.textContent = previewOnly && preview
+    ? `Nur Vorschau-Datei: ${preview.displayName} · ${formatBytes(totalBytes)} · max. 8 GB je Aktion`
+    : `${selected.length.toLocaleString("de-DE")} Dateien · ${formatBytes(totalBytes)} · max. 8 GB je Aktion`;
   ui.fileActionCreateFolder.checked = false;
   ui.fileActionFolderLabel.hidden = true;
   ui.fileActionFolderName.value = "";
@@ -980,9 +1152,9 @@ function showFileAction(kind: FileActionKind): void {
   ui.fileActionArchiveName.value = "DateiFinder-Auswahl.zip";
   ui.fileActionProgress.hidden = true;
   ui.fileActionByteDetail.hidden = true;
-  ui.fileActionFeedback.textContent = "Zielordner wird vor dem Start von dir ausgewählt.";
+  ui.fileActionFeedback.textContent = kind === "trash" ? "Native Bestätigung erforderlich." : "Zielordner wird vor dem Start von dir ausgewählt.";
   ui.fileActionStart.disabled = false;
-  ui.fileActionStart.textContent = "Zielordner wählen und starten";
+  ui.fileActionStart.textContent = kind === "trash" ? "Papierkorb bestätigen …" : "Zielordner wählen und starten";
   ui.fileActionCancel.textContent = "Schließen";
   ui.fileActionDialog.showModal();
 }
@@ -1023,10 +1195,18 @@ async function requestFileActionCancel(): Promise<void> {
 }
 
 async function startFileAction(): Promise<void> {
-  if (state.fileActionBusy || state.searching || !state.sourcePathKey) return;
-  const files = selectedFiles();
-  if (!files.length || files.length > 100) return;
-  const newFolderName = ui.fileActionCreateFolder.checked ? ui.fileActionFolderName.value : null;
+  if (state.fileActionBusy || state.searching || !state.sourcePathKey || !actionTarget || !ui.fileActionDialog.open) return;
+  const { root, files } = actionTarget;
+  const live = new Map(state.results.map((file) => [file.id, file]));
+  if (root !== state.sourcePathKey || !files.length || files.length > 100 || files.some((file) => {
+    const current = live.get(file.id);
+    return !current || current.pathKey !== file.pathKey || current.fileIdentity !== file.fileIdentity || current.modifiedAt !== file.modifiedAt || current.sizeBytes !== file.sizeBytes;
+  })) {
+    ui.fileActionFeedback.textContent = "Die bestätigte Dateiauswahl hat sich verändert. Bitte Dialog schließen und erneut auswählen.";
+    ui.fileActionStart.disabled = true;
+    return;
+  }
+  const newFolderName = selectedAction !== "trash" && ui.fileActionCreateFolder.checked ? ui.fileActionFolderName.value : null;
   const archiveName = selectedAction === "zip" ? ui.fileActionArchiveName.value : null;
   if ((newFolderName !== null && !validActionName(newFolderName))
     || (archiveName !== null && (!validActionName(archiveName) || !archiveName.toLowerCase().endsWith(".zip")))) {
@@ -1034,8 +1214,10 @@ async function startFileAction(): Promise<void> {
     return;
   }
   const request: FileActionRequest = {
-    sessionId: crypto.randomUUID(), rootPathKey: state.sourcePathKey,
-    pathKeys: files.map((file) => file.pathKey), action: selectedAction, newFolderName, archiveName,
+    sessionId: crypto.randomUUID(), rootPathKey: root,
+    pathKeys: files.map((file) => file.pathKey),
+    expectedIdentities: files.map((file) => file.fileIdentity ?? null),
+    action: selectedAction, newFolderName, archiveName,
   };
   state.fileActionBusy = true;
   activeFileActionSession = request.sessionId;
@@ -1044,29 +1226,35 @@ async function startFileAction(): Promise<void> {
   ui.fileActionCreateFolder.disabled = true;
   ui.fileActionFolderName.disabled = true;
   ui.fileActionArchiveName.disabled = true;
-  ui.fileActionFeedback.textContent = "Bitte im Systemdialog den Zielordner auswählen. Abbrechen ist möglich.";
+  ui.fileActionFeedback.textContent = selectedAction === "trash" ? "Bitte die native Papierkorb-Bestätigung prüfen." : "Bitte im Systemdialog den Zielordner auswählen. Abbrechen ist möglich.";
   render();
   try {
     const result = await executeFileAction(request);
     if (result === null) {
-      ui.fileActionFeedback.textContent = "Zielauswahl abgebrochen. Keine Datei verändert.";
-      setStatus("Dateiaktion nicht gestartet", "Es wurde kein Zielordner gewählt.");
+      ui.fileActionFeedback.textContent = selectedAction === "trash" ? "Papierkorb nicht bestätigt. Keine Datei verändert." : "Zielauswahl abgebrochen. Keine Datei verändert.";
+      setStatus("Dateiaktion nicht gestartet", selectedAction === "trash" ? "Keine Papierkorb-Bestätigung." : "Es wurde kein Zielordner gewählt.");
     } else {
       ui.fileActionProgress.hidden = false;
       ui.fileActionProgress.setAttribute("aria-valuenow", "100");
       ui.fileActionProgress.setAttribute("aria-valuetext", "Erfolgreich abgeschlossen und geprüft");
       ui.fileActionProgressBar.style.width = "100%";
-      ui.fileActionFeedback.textContent = `✓ ${result.completed} Datei(en) erfolgreich geprüft und gespeichert: ${result.destination}`;
+      ui.fileActionFeedback.textContent = selectedAction === "trash" ? "✓ Datei im Systempapierkorb. Wiederherstellen im Dateimanager möglich." : `✓ ${result.completed} Datei(en) erfolgreich geprüft und gespeichert: ${result.destination}`;
       setStatus("Dateiaktion abgeschlossen", `${result.completed} Datei(en) · ${result.destination}`);
-      if (selectedAction === "move") {
+      if (selectedAction === "move" || selectedAction === "trash") {
         // Nach dem Verschieben wären die alten Trefferpfade ungültig.
         const movedIds = new Set(files.map((file) => file.id));
         state.results = state.results.filter((file) => !movedIds.has(file.id));
+        if (isFolderCountSort(state.sort)) state.results = sortResults(state.results, state.sort);
         findingsStats = createFindingsStats();
-        addFindingsBatch(findingsStats, state.results);
+        if (liveStatisticsEnabled) addFindingsBatch(findingsStats, state.results);
         state.previewId = null;
       }
       for (const file of files) state.selectedIds.delete(file.id);
+      if (selectedAction === "trash" && result.recoveryAvailable === true) {
+        recoveryTarget = { root, sessionId: request.sessionId };
+        ui.fileActionRecover.hidden = false;
+      }
+      actionTarget = null;
     }
   } catch (error) {
     const message = safeMessage(error);
@@ -1077,9 +1265,10 @@ async function startFileAction(): Promise<void> {
       // Originalpfade in der Trefferliste stehen bleiben.
       const completedIds = new Set(files.slice(0, completed).map((file) => file.id));
       state.results = state.results.filter((file) => !completedIds.has(file.id));
+      if (isFolderCountSort(state.sort)) state.results = sortResults(state.results, state.sort);
       for (const id of completedIds) state.selectedIds.delete(id);
       findingsStats = createFindingsStats();
-      addFindingsBatch(findingsStats, state.results);
+      if (liveStatisticsEnabled) addFindingsBatch(findingsStats, state.results);
       state.previewId = null;
     }
     ui.fileActionFeedback.textContent = `⚠ ${message} Originale und Ziel bitte prüfen.${completed > 0 ? " Bereits verschobene Treffer wurden aus der Liste genommen." : ""} Suche anschließend erneut starten.`;
@@ -1087,10 +1276,40 @@ async function startFileAction(): Promise<void> {
   } finally {
     activeFileActionSession = null;
     state.fileActionBusy = false;
-    ui.fileActionStart.disabled = false;
+    ui.fileActionStart.disabled = !actionTarget;
     ui.fileActionCreateFolder.disabled = false;
     ui.fileActionFolderName.disabled = false;
     ui.fileActionArchiveName.disabled = false;
+    ui.fileActionCancel.textContent = "Schließen";
+    render();
+  }
+}
+
+async function recoverLastTrash(): Promise<void> {
+  const target = recoveryTarget;
+  if (!target || state.fileActionBusy || state.searching || target.root !== state.sourcePathKey || !ui.fileActionDialog.open) return;
+  state.fileActionBusy = true;
+  activeFileActionSession = target.sessionId;
+  ui.fileActionRecover.disabled = true;
+  ui.fileActionCancel.textContent = "■ Abbrechen";
+  ui.fileActionFeedback.textContent = "Wiederherstellungskopie wird geprüft …";
+  render();
+  try {
+    const restored = await invoke<boolean>("recover_trashed_copy", { rootPathKey: target.root, sessionId: target.sessionId });
+    if (restored) {
+      recoveryTarget = null;
+      ui.fileActionRecover.hidden = true;
+      ui.fileActionFeedback.textContent = "✓ Wiederhergestellt. Papierkorbeintrag bleibt erhalten. Suche bitte erneut starten.";
+      setStatus("Datei wiederhergestellt", "Geprüfte Kopie am Originalort.");
+    } else {
+      ui.fileActionFeedback.textContent = "Wiederherstellung nicht bestätigt.";
+    }
+  } catch (error) {
+    ui.fileActionFeedback.textContent = "⚠ " + safeMessage(error);
+  } finally {
+    activeFileActionSession = null;
+    state.fileActionBusy = false;
+    ui.fileActionRecover.disabled = false;
     ui.fileActionCancel.textContent = "Schließen";
     render();
   }
@@ -1125,6 +1344,7 @@ async function chooseSource(): Promise<void> {
 }
 
 function useSourceRoot(root: PickedRoot): void {
+  resultWindowState.reset();
   state.results = [];
   findingsStats = createFindingsStats();
   state.selectedIds.clear();
@@ -1147,30 +1367,30 @@ function useSourceRoot(root: PickedRoot): void {
 
 let searchStartPending = false;
 
-async function runSearch(): Promise<void> {
+async function runSearch(builtinPreset?: BuiltinPreset): Promise<void> {
   if (searchStartPending) return;
   searchStartPending = true;
   try {
-    await runSearchUnlocked();
+    await runSearchUnlocked(builtinPreset);
   } finally {
     searchStartPending = false;
   }
 }
 
-async function runSearchUnlocked(): Promise<void> {
+async function runSearchUnlocked(builtinPreset?: BuiltinPreset): Promise<void> {
   if (state.fileActionBusy) {
     setStatus("Dateiaktion läuft", "Bitte vor der nächsten Suche die Dateiaktion abschließen.", "warning");
     return;
   }
-  const query = ui.query.value.trim();
-  state.query = query;
+  const query = builtinPreset ? "" : ui.query.value.trim();
+  if (!builtinPreset) state.query = query;
 
   if (!searchEventsAvailable) {
     setStatus("Suche nicht verfügbar", "Die erforderlichen Suchereignisse konnten nicht registriert werden.", "error");
     return;
   }
 
-  if (!query) {
+  if (!query && !builtinPreset) {
     setStatus("Suchbegriff fehlt", "Bitte mindestens ein Wort eingeben.", "error");
     ui.query.focus();
     return;
@@ -1198,12 +1418,16 @@ async function runSearchUnlocked(): Promise<void> {
     await cancelSearch(state.activeSessionId).catch(() => undefined);
   }
 
-  void settings.set("lastQuery", query).then(() => settings.save())
-    .catch((error) => console.warn("Letzte Suche konnte nicht gespeichert werden", error));
+  if (!builtinPreset) {
+    void settings.set("lastQuery", query).then(() => settings.save())
+      .catch((error) => console.warn("Letzte Suche konnte nicht gespeichert werden", error));
+  }
+  activeBuiltinPreset = builtinPreset ?? null;
 
+  resultWindowState.reset();
   state.results = [];
   findingsStats = createFindingsStats();
-  insightsOpen = window.matchMedia("(min-width: 1200px)").matches;
+  insightsOpen = liveStatisticsEnabled && window.matchMedia("(min-width: 1200px)").matches;
   state.selectedIds.clear();
   state.previewId = null;
   state.scannedCount = 0;
@@ -1215,7 +1439,7 @@ async function runSearchUnlocked(): Promise<void> {
   state.searching = true;
   startProgressTimer();
   render();
-  setStatus("Suche läuft", state.searchContents
+  setStatus("Suche läuft", builtinPreset ? `Schnellvorlage: ${builtinPresets[builtinPreset]} …` : state.searchContents
     ? "Dateinamen und Inhalte lesbarer Textdateien werden geprüft …"
     : "Dateinamen werden geprüft …", "working");
 
@@ -1227,9 +1451,10 @@ async function runSearchUnlocked(): Promise<void> {
       sessionId,
       rootPathKey: state.sourcePathKey,
       query,
-      matchMode: state.matchMode,
-      fileTypes: [...state.fileTypes],
-      searchContents: state.searchContents,
+      ...(builtinPreset ? { builtinPreset } : {}),
+      matchMode: builtinPreset ? "all" : state.matchMode,
+      fileTypes: builtinPreset ? [] : [...state.fileTypes],
+      searchContents: builtinPreset ? false : state.searchContents,
       batchSize: 250,
       maxResults: SEARCH_RESULT_LIMIT,
     });
@@ -1250,6 +1475,10 @@ function safeMessage(error: unknown): string {
 }
 
 async function initialize(): Promise<void> {
+  const stopSplitter = installPreviewSplitter(byId<HTMLElement>("preview-splitter"), byId<HTMLElement>("preview-pane"));
+  window.addEventListener("pagehide", stopSplitter, { once: true });
+  const stopHeightSplitter = installPreviewSplitter(byId<HTMLElement>("preview-height-splitter"), byId<HTMLElement>("preview-media"), "height");
+  window.addEventListener("pagehide", stopHeightSplitter, { once: true });
   try {
     state.platform = await getPlatformCapabilities();
   } catch (error) {
@@ -1257,20 +1486,96 @@ async function initialize(): Promise<void> {
     setStatus("Systemfunktionen nicht verfügbar", "Dateizugriffe bleiben aus Sicherheitsgründen deaktiviert.", "error");
   }
 
+  if (state.platform.platform === "linux" && (!browserTestAdapter || browserTestAdapter.processResources)) {
+    resourceMonitor = startResourceMonitor(
+      byId<HTMLElement>("resource-monitor"),
+      () => browserTestAdapter?.processResources?.() ?? invoke<ResourceSample | null>("process_resources"),
+      async () => browserTestAdapter?.resourceWindowVisible?.() ?? true,
+      false,
+    );
+    window.addEventListener("pagehide", () => resourceMonitor?.dispose(), { once: true });
+  }
+
+  if (["linux", "windows", "macos"].includes(state.platform.platform.toLowerCase())
+      && (!browserTestAdapter || browserTestAdapter.startResizeDragging)) {
+    const stopResize = installWindowResize(
+      byId<HTMLElement>("window-resize-handles"),
+      (direction) => browserTestAdapter?.startResizeDragging?.(direction)
+        ?? getCurrentWindow().startResizeDragging(direction),
+      (error) => setStatus("Fenstergröße nicht geändert", safeMessage(error), "warning"),
+    );
+    window.addEventListener("pagehide", stopResize, { once: true });
+  }
+
+  if (!browserTestAdapter && ["linux", "windows", "macos"].includes(state.platform.platform.toLowerCase())) {
+    try {
+      const unlistenResults = await listen<{ requestId: number; offset: number; selection: unknown; action: unknown; chartFilter: unknown }>("results-page-request", ({ payload }) => {
+        if (!Number.isSafeInteger(payload.requestId) || !Number.isSafeInteger(payload.offset)
+            || payload.offset < 0 || payload.offset > 20_000) return;
+        if (payload.chartFilter != null && (payload.selection != null || payload.action != null)) return;
+        const filter = payload.chartFilter == null ? null : parseSessionChartFilter(payload.chartFilter);
+        if (payload.chartFilter != null && !filter) return;
+        let selectionApplied: boolean | null = null;
+        if (payload.selection != null) {
+          const selection = state.fileActionBusy || ui.fileActionDialog.open || ui.settingsDialog.open ? null : resolveResultWindowSelection(
+            resultWindowState.describe(), state.results, payload.offset, payload.selection,
+          );
+          selectionApplied = selection !== null;
+          if (selection) {
+            if (selection.selected) state.selectedIds.add(selection.id);
+            else state.selectedIds.delete(selection.id);
+            state.previewId = selection.id;
+            renderResults();
+          }
+        }
+        let actionApplied: boolean | null = null;
+        if (payload.action != null) {
+          const action = payload.selection == null ? resolveDetachedAction(detachedActionContext(), payload.action) : null;
+          actionApplied = false;
+          if (action) {
+            showFileAction(action.kind, action.previewOnly);
+            actionApplied = ui.fileActionDialog.open;
+          }
+        }
+        const description = resultWindowState.describe();
+        if (liveStatisticsEnabled && (!folderSummaryCache || folderSummaryCache.session !== description.session || folderSummaryCache.revision !== description.revision)) {
+          folderSummaryCache = { session: description.session, revision: description.revision, summary: projectFolderSummary(state.results) };
+        }
+        const filteredRows = liveStatisticsEnabled && filter?.session === description.session ? filterChartRows(state.results, filter.filter) : null;
+        const filtered = filteredRows !== null;
+        const total = filteredRows?.length ?? description.total;
+        const offset = Math.min(filter && !filtered ? 0 : payload.offset, Math.max(0, Math.floor((total - 1) / 64) * 64));
+        const filteredSession = "filter:" + description.session;
+        const page = filteredRows ? readResultWindowPage({ ...description, session: filteredSession, rows: filteredRows,
+          selectedIds: state.selectedIds, previewId: state.previewId }, { session: filteredSession, revision: description.revision, offset })
+          : resultWindowState.readPage({ ...description, offset });
+        if (page.status === "ok") {
+          void invoke("respond_results_page", { requestId: payload.requestId, page: { ...page, theme: state.theme, selectionApplied, actionApplied, actions: filtered ? { selectedCount: state.selectedIds.size, copy: false, move: false, zip: false, trash: false } : detachedActionAvailability(detachedActionContext()), summary: liveStatisticsEnabled ? detachedFindingsSummary(findingsStats, description.total) : null, filtered, sourceTotal: description.total, folders: liveStatisticsEnabled ? folderSummaryCache?.summary ?? null : null } })
+            .catch(() => undefined); // A closed/expired secondary window is normal.
+        }
+      }, { target: { kind: "WebviewWindow", label: "main" } });
+      window.addEventListener("pagehide", unlistenResults, { once: true });
+    } catch {
+      setStatus("Trefferfenster nicht verfügbar", "Der lokale Datenkanal konnte nicht verbunden werden.", "warning");
+    }
+  }
+
   const storedTheme = await loadTheme().catch(() => null);
   if (storedTheme) state.theme = storedTheme;
   const storedMatchMode = await loadMatchMode().catch(() => null);
   if (storedMatchMode) state.matchMode = storedMatchMode;
 
-  const [storedPresets, storedZoom, storedRoot, storedQuery, storedContentSearch] = await Promise.all([
+  const [storedPresets, storedZoom, storedRoot, storedQuery, storedContentSearch, storedLiveStatistics] = await Promise.all([
     settings.get<unknown>("searchPresets").catch(() => null),
     settings.get<unknown>("zoom").catch(() => null),
     settings.get<unknown>("lastRoot").catch(() => null),
     settings.get<unknown>("lastQuery").catch(() => null),
     settings.get<unknown>("searchContents").catch(() => null),
+    settings.get<unknown>("liveStatistics").catch(() => null),
   ]);
   searchPresets = parsePresets(storedPresets);
   state.searchContents = storedContentSearch === true;
+  setLiveStatistics(storedLiveStatistics === true);
   renderPresets();
   if (typeof storedQuery === "string" && storedQuery.length <= 4096) ui.query.value = storedQuery;
   const preferredZoom = normalizeZoom(storedZoom);
@@ -1279,8 +1584,11 @@ async function initialize(): Promise<void> {
   await listenSearchEvents({
     onBatch(payload) {
       if (payload.sessionId !== state.activeSessionId) return;
-      addFindingsBatch(findingsStats, payload.items);
+      if (liveStatisticsEnabled) addFindingsBatch(findingsStats, payload.items);
       state.results = mergeSortedResults(state.results, payload.items, state.sort);
+      // Do not defer revision changes to requestAnimationFrame: minimized
+      // windows may not render while the scan still receives batches.
+      resultWindowState.invalidate();
       state.scannedCount = payload.scannedCount;
       scheduleRenderResults();
     },
@@ -1381,6 +1689,9 @@ async function initialize(): Promise<void> {
     }
   });
 
+  ui.previewCopy.addEventListener("click", () => showFileAction("copy", true));
+  ui.previewMove.addEventListener("click", () => showFileAction("move", true));
+  ui.previewTrash.addEventListener("click", () => showFileAction("trash", true));
   ui.actionCopy.addEventListener("click", () => showFileAction("copy"));
   ui.actionMove.addEventListener("click", () => showFileAction("move"));
   ui.actionZip.addEventListener("click", () => showFileAction("zip"));
@@ -1391,6 +1702,12 @@ async function initialize(): Promise<void> {
   ui.fileActionCancel.addEventListener("click", () => {
     if (state.fileActionBusy) void requestFileActionCancel();
     else ui.fileActionDialog.close();
+  });
+  ui.fileActionRecover.addEventListener("click", () => void recoverLastTrash());
+  ui.fileActionDialog.addEventListener("close", () => {
+    actionTarget = null;
+    recoveryTarget = null;
+    ui.fileActionRecover.hidden = true;
   });
   ui.fileActionDialog.addEventListener("cancel", (event) => {
     if (!state.fileActionBusy) return;
@@ -1442,7 +1759,9 @@ async function initialize(): Promise<void> {
     ui.results.scrollTop = 0;
     renderResults();
   });
+  ui.openResultsWindow.addEventListener("click", () => { void openDetachedResults(); });
   ui.insightsToggle.addEventListener("click", () => {
+    if (!liveStatisticsEnabled) return;
     insightsOpen = !insightsOpen;
     renderInsights();
     scheduleVirtualRender();
@@ -1485,7 +1804,18 @@ async function initialize(): Promise<void> {
   const showSettings = () => ui.settingsDialog.showModal();
   byId<HTMLButtonElement>("settings-button").addEventListener("click", showSettings);
   byId<HTMLButtonElement>("nav-settings").addEventListener("click", showSettings);
-  ui.presetsQuick.addEventListener("click", showSavedPresets);
+  ui.presetsQuick.addEventListener("click", () => {
+    if (!ui.settingsDialog.open) ui.settingsDialog.showModal();
+    document.querySelector<HTMLButtonElement>("[data-builtin-preset]")?.focus();
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-builtin-preset]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const key = button.dataset.builtinPreset;
+      if (!key || !Object.hasOwn(builtinPresets, key) || state.searching || state.fileActionBusy) return;
+      ui.settingsDialog.close();
+      void runSearch(key as BuiltinPreset);
+    });
+  });
   ui.presetSelect.addEventListener("change", () => renderPresets());
   ui.presetSave.addEventListener("click", async () => {
     const name = (ui.presetName.value.trim() || ui.query.value.trim().slice(0, 48)).trim();
@@ -1572,6 +1902,11 @@ async function initialize(): Promise<void> {
     }
   });
   ui.settingsZoom.addEventListener("change", () => void changeZoom(Number(ui.settingsZoom.value)));
+  ui.settingsLiveStatistics.addEventListener("change", () => {
+    setLiveStatistics(ui.settingsLiveStatistics.checked);
+    void settings.set("liveStatistics", liveStatisticsEnabled).then(() => settings.save())
+      .catch((error) => console.warn("Live-Statistik konnte nicht gespeichert werden", error));
+  });
   ui.settingsContentSearch.addEventListener("change", () => {
     if (state.searching) return;
     state.searchContents = ui.settingsContentSearch.checked;

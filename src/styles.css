@@ -1033,6 +1033,7 @@ button:disabled {
 
 .preview-media { display: grid; min-width: 0; min-height: 0; }
 .preview-media > * { grid-area: 1 / 1; min-height: 0; }
+.image-preview { width: calc(100% - 16px); height: 100%; margin: 0 8px; object-fit: contain; border-radius: 6px; background: rgba(0, 10, 15, 0.64); }
 .text-preview {
   overflow: auto;
   margin: 0 8px;
@@ -1089,6 +1090,9 @@ button:disabled {
   overflow: auto;
   padding: 10px 10px 8px;
 }
+
+.preview-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.preview-actions .file-action-button { flex: 1 1 auto; min-width: 0; }
 
 .preview-content > strong,
 .preview-content > span {
@@ -1544,4 +1548,112 @@ body[data-theme="orange"] {
   .status-progress > span {
     width: 100%;
   }
+}
+
+
+.resource-monitor {
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--text-primary);
+}
+.resource-monitor summary {
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid rgba(var(--accent-rgb), .45);
+  border-radius: 6px;
+  padding: 5px 7px;
+  max-width: 175px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#resource-detail {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 5px);
+  right: 0;
+  width: min(260px, 70vw);
+  padding: 9px;
+  line-height: 1.5;
+  background: #09242c;
+  border: 1px solid rgba(var(--accent-rgb), .65);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 979px) {
+  .resource-monitor summary { max-width: 95px; }
+}
+@media (max-width: 759px) {
+  .topbar:has(.resource-monitor:not([hidden])) { flex-wrap: wrap; }
+  .resource-monitor { order: 3; flex-basis: 100%; }
+  .resource-monitor summary { max-width: 100%; }
+  #resource-detail { left: 0; right: auto; }
+}
+
+
+/* Transparent outer-edge handles preserve the reference layout. The OS owns
+   the resize gesture; no synthetic coordinate arithmetic or repeated IPC. */
+.window-resize-handle {
+  position: fixed;
+  z-index: 40;
+  touch-action: none;
+  user-select: none;
+  background: transparent;
+}
+.resize-north, .resize-south { left: 12px; right: 12px; height: 5px; cursor: ns-resize; }
+.resize-north { top: 0; }
+.resize-south { bottom: 0; }
+.resize-east, .resize-west { top: 12px; bottom: 12px; width: 5px; cursor: ew-resize; }
+.resize-east { right: 0; }
+.resize-west { left: 0; }
+.resize-northeast, .resize-northwest, .resize-southeast, .resize-southwest {
+  width: 12px; height: 12px;
+}
+.resize-northeast { top: 0; right: 0; cursor: nesw-resize; }
+.resize-northwest { top: 0; left: 0; cursor: nwse-resize; }
+.resize-southeast { bottom: 0; right: 0; cursor: nwse-resize; }
+.resize-southwest { bottom: 0; left: 0; cursor: nesw-resize; }
+
+
+/* The absolute separator occupies the existing gap, not an extra grid track. */
+#preview-splitter { display: none; }
+@media (min-width: 760px) {
+  .content-grid { position: relative; --split-main-min: 280px; }
+  .content-grid[data-preview-resized] {
+    grid-template-columns: minmax(0, 1fr) clamp(160px, var(--preview-width), calc(100% - var(--split-main-min) - var(--gap)));
+  }
+  #preview-splitter {
+    display: block; position: absolute; grid-column: 2; grid-row: 1;
+    top: 0; bottom: 0; left: calc(-1 * var(--gap)); width: var(--gap);
+    cursor: col-resize; touch-action: none; user-select: none; z-index: 3;
+  }
+  #preview-splitter:hover, #preview-splitter:focus-visible, #preview-splitter[data-dragging] {
+    background: var(--accent); outline: 1px solid var(--accent); outline-offset: -1px;
+  }
+}
+@media (min-width: 1200px) {
+  .content-grid { --split-main-min: 480px; }
+}
+
+
+/* The vertical control overlays only the existing padding above metadata. */
+#preview-height-splitter { display: none; }
+@media (min-width: 760px) {
+  .preview-panel { position: relative; --preview-heading-height: 41px; }
+  .preview-panel[data-preview-height-resized] {
+    grid-template-rows: var(--preview-heading-height) clamp(64px, var(--preview-height), calc(100% - var(--preview-heading-height) - 96px)) minmax(0, 1fr);
+  }
+  #preview-height-splitter {
+    display: block; position: absolute; grid-row: 3; grid-column: 1;
+    left: 0; right: 0; top: 0; height: 8px;
+    cursor: row-resize; touch-action: none; user-select: none; z-index: 3;
+  }
+  #preview-height-splitter:hover, #preview-height-splitter:focus-visible, #preview-height-splitter[data-dragging] {
+    background: var(--accent); outline: 1px solid var(--accent); outline-offset: -1px;
+  }
+}
+@media (min-width: 1200px) {
+  .preview-panel { --preview-heading-height: 56px; }
 }

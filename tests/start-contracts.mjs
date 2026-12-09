@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, copyFileSync, existsSync, readdirSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir, arch } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 
@@ -13,7 +14,7 @@ function mockFile(path, content) {
   chmodSync(path, 0o755);
 }
 
-function fixture({ project = true, cargo = true, modules = true, packages = true, npmLsFails = false, appFails = false } = {}) {
+function fixture({ project = true, cargo = true, modules = true, packages = true, npmLsFails = false, appFails = false, nodeTooOld = false, rustVersion = '1.98.1' } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'provoware-starter-'));
   // Tests dürfen als root laufen; der eigentliche Starter wird dann gezielt
   // als unprivilegierter Nutzer in diesem isolierten Testordner ausgeführt.
@@ -32,10 +33,11 @@ function fixture({ project = true, cargo = true, modules = true, packages = true
       scripts: { tauri: 'tauri' },
       devDependencies: { '@tauri-apps/cli': '2.11.4' },
     }));
-    writeFileSync(join(directory, 'src-tauri', 'Cargo.toml'), '[package]\nname="test"\nversion="0.1.0"\n');
+    writeFileSync(join(directory, 'src-tauri', 'Cargo.toml'), '[package]\nname="test"\nversion="0.1.0"\nrust-version="1.90"\n');
   }
   if (modules) mkdirSync(join(directory, 'node_modules'), { mode: 0o755 });
 
+  if (nodeTooOld) mockFile(join(bin, 'node'), '#!/usr/bin/env bash\necho 18.0.0\n');
   mockFile(join(bin, 'npm'), `#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "$MOCK_CALLS"
 case "$1" in
@@ -73,11 +75,19 @@ if [[ -n "$MOCK_PORT_PID" && -r "/proc/$MOCK_PORT_PID/stat" ]]; then
   fi
 fi
 `);
-  if (cargo) {
-    mockFile(join(bin, 'cargo'), `#!/usr/bin/env bash
-if [[ "$1" == --version ]]; then echo 'cargo 1.98.1'; else echo '{}'; fi
-`);
-  }
+  mockFile(join(bin, 'cargo'), cargo ? '#!/usr/bin/env bash\nif [[ "$1" == --version ]]; then echo "cargo 1.98.1"; else echo "{}"; fi\n' : '#!/usr/bin/env bash\nexit 127\n');
+  mockFile(join(bin, 'rustc'), [
+    '#!/usr/bin/env bash',
+    'if [[ -e "$MOCK_RUST_REPAIRED" ]]; then echo "rustc 1.98.1"; else echo "rustc ' + rustVersion + '"; fi',
+    '',
+  ].join('\n'));
+  mockFile(join(bin, 'rustup'), [
+    '#!/usr/bin/env bash',
+    'echo "RUSTUP $*" >> "$MOCK_CALLS"',
+    '[[ "$*" == "toolchain install stable --profile minimal" ]] || exit 91',
+    ': > "$MOCK_RUST_REPAIRED"',
+    '',
+  ].join('\n'));
   mockFile(join(bin, 'sudo'), '#!/usr/bin/env bash\necho SUDO_CALLED >> "$MOCK_CALLS"\nexit 89\n');
   mockFile(join(bin, 'curl'), '#!/usr/bin/env bash\necho CURL_CALLED >> "$MOCK_CALLS"\nexit 90\n');
 
@@ -86,6 +96,9 @@ if [[ "$1" == --version ]]; then echo 'cargo 1.98.1'; else echo '{}'; fi
     ...process.env,
     PATH: [bin, dirname(process.execPath), '/usr/bin', '/bin'].join(':'),
     HOME: home,
+    CARGO_HOME: join(home, '.cargo'),
+    RUSTUP_TOOLCHAIN: '',
+    MOCK_RUST_REPAIRED: join(directory, 'rust-repaired.marker'),
     XDG_STATE_HOME: directory,
     DISPLAY: ':99',
     WAYLAND_DISPLAY: '',
@@ -381,3 +394,154 @@ for (const version of ['^3.2.0', '12.0.0']) {
     } finally { f.cleanup(); }
   });
 }
+
+test('Veraltetes Node im Prüfmodus löst keinen Download aus', () => {
+  const f = fixture({ nodeTooOld: true });
+  try {
+    const result = f.run(['--check']);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stdout, /Node.js fehlt oder ist für Vite 8 zu alt/);
+    assert.doesNotMatch(f.callsText(), /CURL_CALLED|SUDO_CALLED|run tauri/);
+  } finally { f.cleanup(); }
+});
+
+test('Veraltetes Node ohne Zustimmung löst keinen Download aus', () => {
+  const f = fixture({ nodeTooOld: true });
+  try {
+    const result = f.run([]);
+    assert.notEqual(result.status, 0);
+    assert.doesNotMatch(f.callsText(), /CURL_CALLED|SUDO_CALLED|run tauri/);
+  } finally { f.cleanup(); }
+});
+
+function nodeArchiveFixture(f, { badHash = false, wrongVersion = false, offline = false } = {}) {
+  const linuxArch = { x64: 'x64', arm64: 'arm64' }[arch()];
+  assert.ok(linuxArch, 'fixture requires supported CI architecture');
+  const release = 'node-v24.1.2-linux-' + linuxArch;
+  const root = join(f.directory, 'download-fixture');
+  const bin = join(root, release, 'bin');
+  mkdirSync(bin, { recursive: true, mode: 0o755 });
+  mockFile(join(bin, 'node'), [
+    '#!/usr/bin/env bash',
+    'case "$1" in',
+    '  -p) echo ' + (wrongVersion ? '24.0.0' : '24.1.2') + ' ;;',
+    '  --version) echo v24.1.2 ;;',
+    '  -e) if [[ "$2" == *tauri_major* ]]; then echo 2; else',
+    '        if [[ "$2" == *console.log* ]]; then echo 2; fi; fi ;;',
+    '  *) exit 1 ;;',
+    'esac',
+    '',
+  ].join('\n'));
+  copyFileSync(join(f.directory, 'bin', 'npm'), join(bin, 'npm'));
+  chmodSync(join(bin, 'npm'), 0o755);
+  const archive = join(root, release + '.tar.xz');
+  const tar = spawnSync('tar', ['-cJf', archive, '-C', root, release], { encoding: 'utf8' });
+  assert.equal(tar.status, 0, tar.stderr);
+  const digest = badHash ? '0'.repeat(64) : createHash('sha256').update(readFileSync(archive)).digest('hex');
+  writeFileSync(join(root, 'SHASUMS256.txt'), digest + '  ' + release + '.tar.xz\n');
+  f.env.MOCK_NODE_DOWNLOAD = root;
+  f.env.MOCK_NODE_OFFLINE = offline ? '1' : '0';
+  f.env.NVM_DIR = join(f.directory, 'not-installed-nvm');
+  mockFile(join(f.directory, 'bin', 'curl'), [
+    '#!/usr/bin/env bash',
+    'echo CURL_CALLED >> "$MOCK_CALLS"',
+    '[[ "$MOCK_NODE_OFFLINE" != 1 ]] || exit 28',
+    'out=; url=',
+    'while (( $# )); do',
+    '  case "$1" in',
+    '    --output) out="$2"; shift ;;',
+    '    https://nodejs.org/dist/*) url="$1" ;;',
+    '  esac',
+    '  shift',
+    'done',
+    '[[ -n "$out" && -n "$url" ]] || exit 91',
+    'case "$url" in',
+    '  https://nodejs.org/dist/latest-v24.x/SHASUMS256.txt|https://nodejs.org/dist/v24.1.2/node-v24.1.2-linux-*.tar.xz) ;;',
+    '  *) exit 92 ;;',
+    'esac',
+    'cp -- "$MOCK_NODE_DOWNLOAD/$(basename "$url")" "$out"',
+    '',
+  ].join('\n'));
+  const key = spawnSync('cksum', { input: f.directory, encoding: 'utf8' }).stdout.trim().split(/\s+/)[0];
+  return join(f.directory, 'provoware-dateifinder', key, 'tools');
+}
+
+test('Node-Bootstrap installiert lokal und verwendet die Laufzeit beim nächsten Start ohne Download', () => {
+  const f = fixture({ nodeTooOld: true });
+  try {
+    const tools = nodeArchiveFixture(f);
+    const original = readFileSync(join(f.directory, 'bin', 'node'), 'utf8');
+    const first = f.run(['--yes']);
+    assert.equal(first.status, 0, first.stdout + first.stderr);
+    assert.ok(existsSync(join(tools, 'node24', 'bin', 'node')));
+    assert.equal(readFileSync(join(f.directory, 'bin', 'node'), 'utf8'), original);
+    assert.equal(f.callsText().match(/CURL_CALLED/g)?.length, 2);
+    assert.deepEqual(readdirSync(tools), ['node24']);
+    const second = f.run(['--check']);
+    assert.equal(second.status, 0, second.stdout + second.stderr);
+    assert.equal(f.callsText().match(/CURL_CALLED/g)?.length, 2);
+    assert.doesNotMatch(f.callsText(), /SUDO_CALLED/);
+  } finally { f.cleanup(); }
+});
+
+for (const [label, opts, message] of [
+  ['falsche Prüfsumme', { badHash: true }, /Node-Prüfsumme stimmt nicht/],
+  ['falsche Version im Archiv', { wrongVersion: true }, /nicht ausführbar/],
+  ['Download nicht verfügbar', { offline: true }, /Offizielle Node-Prüfsummen laden ist fehlgeschlagen/],
+]) {
+  test('Node-Bootstrap stoppt sicher: ' + label, () => {
+    const f = fixture({ nodeTooOld: true });
+    try {
+      const tools = nodeArchiveFixture(f, opts);
+      const result = f.run(['--yes']);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stdout, message);
+      assert.ok(!existsSync(join(tools, 'node24')));
+      assert.deepEqual(readdirSync(tools), []);
+      assert.doesNotMatch(f.callsText(), /SUDO_CALLED|run tauri/);
+    } finally { f.cleanup(); }
+  });
+}
+
+test('Rust-Mindestversion wird aus Cargo.toml gelesen; Prüfmodus installiert nichts', () => {
+  const f = fixture({ rustVersion: '1.89.9' });
+  try {
+    const result = f.run(['--check']);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stdout, /Rust ab 1\.90/);
+    assert.doesNotMatch(f.callsText(), /RUSTUP|CURL_CALLED|SUDO_CALLED|run tauri/);
+  } finally { f.cleanup(); }
+});
+
+test('Altes Rust wird nach Zustimmung lokal aktualisiert ohne globalen Toolchain-Wechsel', () => {
+  const f = fixture({ rustVersion: '1.89.9' });
+  try {
+    const result = f.run(['--yes']);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(f.callsText(), /^RUSTUP toolchain install stable --profile minimal$/m);
+    assert.doesNotMatch(f.callsText(), /RUSTUP default|SUDO_CALLED|CURL_CALLED/);
+    assert.match(f.callsText(), /run tauri/);
+  } finally { f.cleanup(); }
+});
+
+test('Rust-Patchversion wird exakt geprüft und veraltete Werkzeuge ohne Zustimmung nicht verändert', () => {
+  const f = fixture({ rustVersion: '1.92.1' });
+  try {
+    writeFileSync(join(f.directory, 'src-tauri', 'Cargo.toml'), '[package]\nname="test"\nversion="0.1.0"\nrust-version="1.92.2"\n');
+    const result = f.run(['--no-repair']);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stdout, /Rust ab 1\.92\.2/);
+    assert.doesNotMatch(f.callsText(), /RUSTUP|CURL_CALLED|SUDO_CALLED|run tauri/);
+  } finally { f.cleanup(); }
+});
+
+test('Fehlende Rust-Mindestversion wird nicht geraten', () => {
+  const f = fixture();
+  try {
+    writeFileSync(join(f.directory, 'src-tauri', 'Cargo.toml'), '[package]\nname="test"\nversion="0.1.0"\n');
+    const result = f.run(['--yes']);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stdout, /Rust-Mindestversion.*fehlt/);
+    assert.doesNotMatch(f.callsText(), /RUSTUP|CURL_CALLED|SUDO_CALLED|run tauri/);
+  } finally { f.cleanup(); }
+});
