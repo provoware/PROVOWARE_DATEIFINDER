@@ -1,3 +1,5 @@
+export type Theme = "cyan" | "purple" | "green" | "orange";
+
 export type SavedMatchMode = "all" | "any";
 export type SavedFileKind = "image" | "document" | "audio" | "text";
 
@@ -15,6 +17,10 @@ export const MAX_ZOOM = 1.5;
 const FILE_KINDS: SavedFileKind[] = ["image", "document", "audio", "text"];
 // Unsichtbare Zeilen- und Schreibrichtungszeichen dürfen Vorlagen nicht optisch verfälschen.
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u206f]/;
+
+export function isTheme(value: unknown): value is Theme {
+  return value === "cyan" || value === "purple" || value === "green" || value === "orange";
+}
 
 // Unicode-Normalisierung verhindert optisch identische doppelte Vorlagennamen.
 export function presetNameKey(name: string): string {

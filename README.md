@@ -165,6 +165,8 @@ Die UI kennt nur **Fähigkeiten und Ports**, nicht Windows/Android/iOS-Sonderfä
 - **Schnellspeicher:** Im oberen Dashboard die Notiz einzeilig eingeben und mit **Enter** oder **💾 Speichern** bestätigen. Jede Notiz wird mit Zeitstempel **am Ende** der festen Datei `SCHNELLSPEICHER.txt` angehängt. Vorhandene Einträge werden nicht überschrieben. Leere Eingaben, Zeilenumbrüche und zu lange Eingaben werden abgewiesen. Bei Speicherfehlern bleibt der Text im Feld.
 - **Ablage:** Beim Entwicklungsstart (`./start.sh` / `npm run tauri dev`) liegt die Datei direkt im **Projekt-Hauptverzeichnis** neben `README.md`. In einer installierten Programmversion ist dieser Quellordner nicht zuverlässig vorhanden oder beschreibbar; dort wird die Datei unter dem **lokalen Anwendungsdatenverzeichnis** des Systems angelegt. Der nach dem Speichern angezeigte vollständige Pfad zeigt den tatsächlichen Ort. Die Datei ist in `.gitignore` eingetragen, damit private Notizen nicht versehentlich auf GitHub landen.
 
+Ein ungültig gespeichertes Farbschema fällt auf Cyan zurück. Die Einstellungen und Schnellauswahl prüfen dieselben vier Farbschemata.
+
 ## Suche und Fenstergröße
 
 1. Suchordner wählen und mehrere Wörter eingeben (z. B. `rechnung 2025`).
