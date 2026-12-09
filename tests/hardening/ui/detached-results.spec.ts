@@ -152,7 +152,7 @@ test("chart filter requests whole-result projection and blocks actions until res
     Object.assign(window, { __initialFilterButton__: node });
     document.querySelector<HTMLButtonElement>("#detached-refresh")?.click();
   });
-  await expect(page.getByRole("button", { name: "Aktualisieren", exact: true })).toBeEnabled();
+  await expect(page.getByRole("navigation", { name: "Trefferseiten", exact: true }).getByRole("button", { name: "↻ Aktualisieren", exact: true })).toBeEnabled();
   expect(await page.evaluate(() => document.querySelector("#detached-summary-legend button") === (window as unknown as { __initialFilterButton__: unknown }).__initialFilterButton__)).toBe(true);
   await expect(imageFilter).toBeFocused();
   await imageFilter.press("Enter");
