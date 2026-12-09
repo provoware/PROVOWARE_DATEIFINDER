@@ -23,6 +23,8 @@ struct Record {
     status: String,
     candidate_path_hex: Option<String>,
     candidate_identity: Option<String>,
+    #[serde(default)]
+    recovery_anchor: Option<String>,
 }
 
 pub(crate) struct TrashJournal {
@@ -119,6 +121,12 @@ impl TrashJournal {
             return Err("Keine eindeutig zugeordnete Datei im freigegebenen Suchort. Bitte Systempapierkorb verwenden.".into());
         }
         let original = decode_hex(&record.original_path_hex).ok_or("Originalpfad ungültig.")?;
+        let anchor = record.recovery_anchor.as_deref().ok_or(
+            "Datenträgeridentität fehlt. Bitte Systempapierkorb verwenden.",
+        )?;
+        if crate::trash_lookup::recovery_anchor(&original).as_deref() != Some(anchor) {
+            return Err("Datenträger oder Originalordner wurde verändert.".into());
+        }
         let candidate = crate::trash_lookup::Candidate {
             path: record
                 .candidate_path_hex
@@ -174,6 +182,7 @@ impl TrashJournal {
             status: "pending".into(),
             candidate_path_hex: None,
             candidate_identity: None,
+            recovery_anchor: crate::trash_lookup::recovery_anchor(path),
         };
         let journal = Self {
             directory,
@@ -205,13 +214,21 @@ impl TrashJournal {
         File::open(parent)?.sync_all()
     }
 
+    pub(crate) fn recovery_anchor_matches(&self) -> bool {
+        let Some(original) = decode_hex(&self.record.original_path_hex) else {
+            return false;
+        };
+        self.record.recovery_anchor.is_some()
+            && crate::trash_lookup::recovery_anchor(&original) == self.record.recovery_anchor
+    }
+
     pub(crate) fn finish(
         mut self,
         succeeded: bool,
         candidate: Option<crate::trash_lookup::Candidate>,
     ) -> Result<(), String> {
         self.record.status = if succeeded {
-            if let Some(candidate) = candidate {
+            if let Some(candidate) = candidate.filter(|_| self.recovery_anchor_matches()) {
                 self.record.candidate_path_hex = Some(path_hex(&candidate.path));
                 self.record.candidate_identity = Some(candidate.identity);
                 "trashed_candidate"
@@ -286,6 +303,31 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"original");
         assert_eq!(fs::read(&record_path).unwrap(), before);
         assert!(TrashJournal::prepare(root, "action-crash", root, &path, "id").is_err());
+    }
+
+    #[test]
+    fn changed_parent_never_authorizes_journal_candidate() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let parent = root.join("source");
+        fs::create_dir(&parent).unwrap();
+        let original = parent.join("file");
+        let journal =
+            TrashJournal::prepare(&root, "action-swap", &root, &original, "id").unwrap();
+        assert!(journal.recovery_anchor_matches());
+        let record_path = journal.record_path.clone();
+        fs::rename(&parent, root.join("old")).unwrap();
+        fs::create_dir(&parent).unwrap();
+        assert!(!journal.recovery_anchor_matches());
+        let candidate = crate::trash_lookup::Candidate {
+            path: root.join("Trash/files/file"),
+            identity: "id".into(),
+        };
+        journal.finish(true, Some(candidate)).unwrap();
+        let record: Record = serde_json::from_slice(&fs::read(record_path).unwrap()).unwrap();
+        assert_eq!(record.status, "trashed_unresolved");
+        assert!(record.candidate_path_hex.is_none());
+        assert!(!original.exists());
     }
 
     #[test]

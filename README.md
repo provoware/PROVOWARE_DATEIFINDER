@@ -508,3 +508,12 @@ Fehlermeldungen für Dateiaktionen unterscheiden verschwundene Quellen und verwe
 - RC-01: Native GIO-Papierkorb bleibt ohne Löschfallback; automatische Zuordnung/Wiederherstellung derzeit nur für den Benutzerpapierkorb, nicht für externe Datenträger. Datenträgertests offen.
 - RC-02: Pfadbasierter GIO-Aufruf besitzt ein verbleibendes TOCTOU-Fenster nach Identitätsprüfung. Keine automatische Wiederholung; atomare Lösung und native Negativtests bleiben Release-Blocker.
 - RC-03: Journal-Intent synchronisiert zusätzlich den Elternordner des Journalverzeichnisses; Recovery lehnt fremde Eigentümer und mehrfach verlinkte Records ab. Neue isolierte Tests für unterbrochenen Intent und Hardlink. Ein pending-Record autorisiert bewusst keine automatische Wiederherstellung. Physische Crash-/Stromausfalltests und Recovery-UX bleiben offen. CI auf finalem PR-HEAD erforderlich; kein Release-PASS.
+
+
+## RC-01 – Datenträgerspezifischer Papierkorb (09.12.2026)
+- Linux-Mountinfo-Auswertung mit begrenzter Eingabe, tiefstem komponentengenauen Einhängepunkt und Ablehnung mehrdeutiger Mounts; Prüfung von .Trash/$uid (Sticky-Bit) und .Trash-$uid (Eigentümer, Rechte, kanonischer Pfad).
+- Relative und absolute .trashinfo-Pfade werden auf Traversal geprüft; vorhandene Identitätsprüfung und Wiederherstellungskopie bleiben bestehen. Native GIO-Aktion unverändert; kein Löschfallback.
+- Isolierte Parser-/Verzeichnis-Negativtests ergänzt. Quality und Hardening auf finalem HEAD erforderlich. Echte externe Datenträger, FAT32/exFAT, Datenträgerwechsel, atomare Race-Abwehr (RC-02) und physische Crash-Nachweise weiterhin offen. Keine Stable-Freigabe.
+
+
+[~] RC-01 Folgeprüfung 09.12.2026: Journal erfasst vor GIO die Boot-ID, Mount-ID aus fdinfo und Geräte-/Inode-Identität des Originalordners. Unbekannte oder veränderte Identität sperrt automatische Recovery (auch alte Journale ohne Anchor; Systempapierkorb bleibt verfügbar). Wiederherstellung prüft Zielordner und Anchor erneut bis unmittelbar vor Veröffentlichung. Isolierte Tests für ausgetauschten/fehlenden Elternordner und verweigerte Journalzuordnung ergänzt. Rustfmt-Diagnose des vorherigen Heads übernommen. Neue CI erforderlich; keine Garantie gegen alle Mount-ID-Recycling-/TOCTOU-Szenarien, reale Remount-/FAT32-/exFAT-Tests und RC-02 bleiben offen.
