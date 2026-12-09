@@ -37,7 +37,7 @@ test("detached results page displays bounded read-only rows and navigation", asy
   await page.getByRole("button", { name: "Weiter" }).click();
   await expect(page.locator("#detached-rows tr")).toHaveCount(2);
   await expect(page.getByRole("button", { name: "Weiter" })).toBeDisabled();
-  await page.getByRole("button", { name: "Zurück" }).click();
+  await page.getByRole("navigation", { name: "Trefferseiten", exact: true }).getByRole("button", { name: "‹ Zurück", exact: true }).click();
   await expect(page.locator("#detached-range")).toHaveText("65–128");
   await page.setViewportSize({ width: 480, height: 320 });
   await expect(page.getByRole("button", { name: "Aktualisieren" })).toBeVisible();
