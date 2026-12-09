@@ -1579,11 +1579,31 @@ fn persistent_recovery_survives_process_exit() {
     assert!(recover_staged_copy(&approval, true, || Ok(()), || Ok(())).is_err());
 }
 
+fn approval_fixture() -> (tempfile::TempDir, PathBuf) {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().canonicalize().unwrap().join("approval-store");
+    private_fixture_dir(&path).unwrap();
+    assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o700);
+    (root, path)
+}
+
+#[test]
+fn persistent_approval_refuses_public_store() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, original) = fixture();
+    let (_store, store_path) = approval_fixture();
+    let tx = Transaction::prepare(&original).unwrap();
+    fs::set_permissions(&store_path, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(persist_approval(&tx, &store_path, "one").is_err());
+    assert!(load_approval(&store_path, &original, "one").is_err());
+    assert!(!store_path.join("one.approval").exists());
+    assert_eq!(fs::read(&original).unwrap(), b"original");
+}
+
 #[test]
 fn persistent_approval_refuses_duplicate_session() {
     let (_dir, original) = fixture();
-    let store = tempfile::tempdir().unwrap();
-    let store_path = store.path().canonicalize().unwrap();
+    let (_store, store_path) = approval_fixture();
     let tx = Transaction::prepare(&original).unwrap();
     persist_approval(&tx, &store_path, "one").unwrap();
     let record = store_path.join("one.approval");
@@ -1598,8 +1618,7 @@ fn persistent_approval_refuses_duplicate_session() {
 fn persistent_approval_refuses_missing_and_wrong_scope() {
     let (_dir, original) = fixture();
     let (_other_dir, other) = fixture();
-    let store = tempfile::tempdir().unwrap();
-    let store_path = store.path().canonicalize().unwrap();
+    let (_store, store_path) = approval_fixture();
     let tx = Transaction::prepare(&original).unwrap();
     persist_approval(&tx, &store_path, "one").unwrap();
     assert!(load_approval(&store_path, &other, "one").is_err());
@@ -1611,8 +1630,7 @@ fn persistent_approval_refuses_missing_and_wrong_scope() {
 #[test]
 fn persistent_approval_refuses_symlink_hardlink_and_oversized_record() {
     let (_dir, original) = fixture();
-    let store = tempfile::tempdir().unwrap();
-    let store_path = store.path().canonicalize().unwrap();
+    let (_store, store_path) = approval_fixture();
     let tx = Transaction::prepare(&original).unwrap();
     persist_approval(&tx, &store_path, "one").unwrap();
     let record = store_path.join("one.approval");
@@ -1636,8 +1654,7 @@ fn persistent_approval_refuses_symlink_hardlink_and_oversized_record() {
 #[test]
 fn persistent_approval_detects_changed_payload_bytes() {
     let (_dir, original) = fixture();
-    let store = tempfile::tempdir().unwrap();
-    let store_path = store.path().canonicalize().unwrap();
+    let (_store, store_path) = approval_fixture();
     let tx = Transaction::prepare(&original).unwrap();
     persist_approval(&tx, &store_path, "one").unwrap();
     assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
@@ -1677,8 +1694,7 @@ fn persistent_approval_detects_changed_payload_bytes() {
 #[test]
 fn persistent_approval_refuses_renamed_session_record() {
     let (_dir, original) = fixture();
-    let store = tempfile::tempdir().unwrap();
-    let store_path = store.path().canonicalize().unwrap();
+    let (_store, store_path) = approval_fixture();
     let tx = Transaction::prepare(&original).unwrap();
     persist_approval(&tx, &store_path, "one").unwrap();
     assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
