@@ -215,6 +215,10 @@ impl TrashJournal {
         File::open(parent)?.sync_all()
     }
 
+    pub(crate) fn matches_source_anchor(&self, anchor: &str) -> bool {
+        self.record.recovery_anchor.as_deref() == Some(anchor) && self.recovery_anchor_matches()
+    }
+
     pub(crate) fn recovery_anchor_matches(&self) -> bool {
         let Some(original) = decode_hex(&self.record.original_path_hex) else {
             return false;
