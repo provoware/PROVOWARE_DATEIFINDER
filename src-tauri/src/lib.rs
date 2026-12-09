@@ -1342,6 +1342,7 @@ async fn trash_preview_file(
         registry: registry.clone(),
         id: request.session_id,
     };
+    let held = system_trash::VerifiedTrashSource::open(&root, &path, &expected)?;
     let confirmed = app
         .dialog()
         .message(format!(
@@ -1364,16 +1365,17 @@ async fn trash_preview_file(
         let journal = trash_journal::TrashJournal::prepare(
             &data_dir, &guard.id, &root, &path, &expected,
         )?;
-        let held = trash_lookup::hold_source(&path, &expected);
-        let result = system_trash::trash_one(&root, &path, &expected, &flag);
+        let result = if journal.matches_source_anchor(held.anchor()) {
+            system_trash::trash_one(&root, &path, &expected, &flag, &held)
+        } else {
+            Err("Datenträgeridentität des Journals stimmt nicht überein. Datei bleibt unverändert.".into())
+        };
         let candidate = if result.is_ok()
             && !flag.load(Ordering::Acquire)
-            && journal.recovery_anchor_matches()
+            && journal.matches_source_anchor(held.anchor())
         {
-            held.as_ref().and_then(|file| {
-                trash_lookup::locate(&gio::glib::user_data_dir().join("Trash"), &path, file)
-                    .or_else(|| trash_lookup::locate_volume(&path, file))
-            })
+            trash_lookup::locate(&gio::glib::user_data_dir().join("Trash"), &path, held.file())
+                .or_else(|| trash_lookup::locate_volume(&path, held.file()))
         } else {
             None
         };
