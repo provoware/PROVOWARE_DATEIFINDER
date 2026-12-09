@@ -144,6 +144,7 @@ impl Transaction {
         let stage_access = fd_path(&parent).join(stage_name);
         fs::DirBuilder::new().mode(0o700).create(&stage_access)?;
         let stage = open_directory(&stage_access)?;
+        lock_stage(&stage)?;
         let stage_meta = stage.metadata()?;
         // SAFETY: geteuid has no arguments.
         let uid = unsafe { libc::geteuid() };
@@ -930,6 +931,16 @@ fn inspect_restart(original: &Path, session: &str) -> io::Result<RestartState> {
     let source = observed_source(&parent, name, &intent)?;
     let payload = observed_source(&stage, OsStr::new("payload"), &intent)?;
     let retained = read_record(&stage, "withdrawn.trashinfo", 32768)?;
+    for name in [
+        "90-recovery-intent",
+        "91-recovery-copy",
+        "92-recovery-complete",
+    ] {
+        if fs::symlink_metadata(fd_path(&stage).join(name)).is_ok() {
+            return Ok(NeedsReview);
+        }
+        absent(&fd_path(&stage).join(name))?;
+    }
     if conflict || withdraw_conflict || source == Some(false) || payload == Some(false) {
         return Ok(NeedsReview);
     }
@@ -1116,4 +1127,290 @@ fn restart_observes_withdrawn_metadata_without_retry() {
         RestartState::WithdrawalObserved
     );
     assert_eq!(fs::read(foreign).unwrap(), b"foreign");
+}
+
+// Active recovery laboratory: the caller holds an independently captured
+// approval from before staging. This is intentionally not a production
+// persistent trust store. No journal alone may authorize writing a file.
+const RECOVERY_FIXTURE_LIMIT: u64 = 1024 * 1024;
+
+fn lock_stage(stage: &File) -> io::Result<()> {
+    // SAFETY: the live descriptor is owned by the caller. Closing it releases
+    // this cooperative, nonblocking lock; no lock file is removed.
+    let result = unsafe { libc::flock(stage.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+struct RecoveryApproval {
+    original: PathBuf,
+    intent: Vec<u8>,
+    source_bytes: Vec<u8>,
+}
+
+impl RecoveryApproval {
+    fn capture(tx: &Transaction) -> io::Result<Self> {
+        let intent = read_record(&tx.stage, "00-intent.json", 65536)?
+            .ok_or_else(|| invalid("missing approval intent"))?;
+        if !tx.parent_unchanged() {
+            return Err(invalid("approval directory changed"));
+        }
+        let source_bytes = bounded_snapshot(&tx.source, &fd_path(&tx.parent).join(&tx.name))?;
+        let current = tx.source.metadata()?;
+        if !same_file(&tx.initial, &current)
+            || current.ctime() != tx.initial.ctime()
+            || current.ctime_nsec() != tx.initial.ctime_nsec()
+        {
+            return Err(invalid("approval source changed"));
+        }
+        Ok(Self {
+            original: tx.original.clone(),
+            intent,
+            source_bytes,
+        })
+    }
+}
+
+fn bounded_snapshot(file: &File, path: &Path) -> io::Result<Vec<u8>> {
+    use std::os::unix::fs::FileExt;
+    let before = file.metadata()?;
+    if before.len() > RECOVERY_FIXTURE_LIMIT || !same_file(&before, &fs::symlink_metadata(path)?) {
+        return Err(invalid("unsafe recovery snapshot"));
+    }
+    let mut bytes = vec![0; before.len() as usize];
+    file.read_exact_at(&mut bytes, 0)?;
+    let after = file.metadata()?;
+    if !same_file(&before, &after)
+        || !same_file(&after, &fs::symlink_metadata(path)?)
+        || before.ctime() != after.ctime()
+        || before.ctime_nsec() != after.ctime_nsec()
+    {
+        return Err(invalid("recovery snapshot changed"));
+    }
+    Ok(bytes)
+}
+
+fn durable_recovery_record(stage: &File, name: &str, bytes: &[u8]) -> io::Result<File> {
+    let mut file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(fd_path(stage).join(name))?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    stage.sync_all()?;
+    Ok(file)
+}
+
+fn recover_staged_copy(
+    approval: &RecoveryApproval,
+    confirmed: bool,
+    before_publish: impl FnOnce() -> io::Result<()>,
+    after_publish: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    if !confirmed {
+        return Err(invalid("recovery not confirmed"));
+    }
+    let original = &approval.original;
+    let parent_path = original.parent().ok_or_else(|| invalid("missing parent"))?;
+    let name = original
+        .file_name()
+        .ok_or_else(|| invalid("missing original name"))?;
+    let parent = open_directory(parent_path)?;
+    let stage_path = parent_path.join(".dateifinder-transaction-fixture");
+    let stage = private_trash_directory(&stage_path)?;
+    lock_stage(&stage)?;
+    if inspect_restart(original, "session-1")? != RestartState::StagedObserved
+        || read_record(&stage, "00-intent.json", 65536)?.as_deref()
+            != Some(approval.intent.as_slice())
+    {
+        return Err(invalid("recovery state not approved"));
+    }
+    let intent: Intent = serde_json::from_slice(&approval.intent).map_err(io::Error::other)?;
+    let parent_meta = parent.metadata()?;
+    let stage_meta = stage.metadata()?;
+    let directories_match = || -> io::Result<bool> {
+        Ok(fs::read_link(fd_path(&parent))? == parent_path
+            && fs::read_link(fd_path(&stage))? == stage_path
+            && parent_meta.dev() == intent.parent_device
+            && parent_meta.ino() == intent.parent_inode
+            && stage_meta.dev() == intent.stage_device
+            && stage_meta.ino() == intent.stage_inode
+            && mount_id(&parent)? == intent.mount_id
+            && mount_id(&stage)? == intent.mount_id
+            && boot_id()? == intent.boot_id)
+    };
+    if !directories_match()? {
+        return Err(invalid("recovery directories changed"));
+    }
+    let payload_path = fd_path(&stage).join("payload");
+    let payload = open_source(&payload_path)?;
+    let source_meta = payload.metadata()?;
+    let source_matches = || -> io::Result<bool> {
+        Ok(source_meta.dev() == intent.source_device
+            && source_meta.ino() == intent.source_inode
+            && source_meta.len() == intent.source_bytes
+            && source_meta.mtime() == intent.source_mtime
+            && source_meta.mtime_nsec() == intent.source_mtime_nsec
+            && same_file(&source_meta, &payload.metadata()?)
+            && mount_id(&payload)? == intent.mount_id
+            && bounded_snapshot(&payload, &payload_path)? == approval.source_bytes)
+    };
+    if !source_matches()? {
+        return Err(invalid("recovery payload changed"));
+    }
+    let destination = fd_path(&parent).join(name);
+    absent(&destination)?;
+    // Intent is durable before creating or publishing any copy. A partially
+    // completed operation is deliberately blocked on subsequent invocations.
+    durable_recovery_record(&stage, "90-recovery-intent", &approval.intent)?;
+    let copy_path = fd_path(&stage).join("91-recovery-copy");
+    let copy = durable_recovery_record(&stage, "91-recovery-copy", &approval.source_bytes)?;
+    before_publish()?;
+    if !directories_match()?
+        || !source_matches()?
+        || bounded_snapshot(&copy, &copy_path)? != approval.source_bytes
+        || mount_id(&copy)? != intent.mount_id
+    {
+        return Err(invalid("recovery changed before publication"));
+    }
+    rename_noreplace(&stage, OsStr::new("91-recovery-copy"), &parent, name)?;
+    parent.sync_all()?;
+    stage.sync_all()?;
+    after_publish()?;
+    if !directories_match()?
+        || !source_matches()?
+        || bounded_snapshot(&copy, &destination)? != approval.source_bytes
+    {
+        return Err(invalid("recovery publication uncertain"));
+    }
+    durable_recovery_record(&stage, "92-recovery-complete", b"v1\n")?;
+    Ok(())
+}
+
+#[test]
+fn active_recovery_requires_confirmation_and_preserves_payload() {
+    let (_dir, original) = fixture();
+    let tx = Transaction::prepare(&original).unwrap();
+    let approval = RecoveryApproval::capture(&tx).unwrap();
+    assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
+    let stage = tx.stage_path.clone();
+    drop(tx);
+    assert!(recover_staged_copy(&approval, false, || Ok(()), || Ok(())).is_err());
+    assert!(!stage.join("90-recovery-intent").exists());
+    recover_staged_copy(&approval, true, || Ok(()), || Ok(())).unwrap();
+    assert_eq!(fs::read(&original).unwrap(), b"original");
+    assert_eq!(fs::read(stage.join("payload")).unwrap(), b"original");
+    assert!(stage.join("92-recovery-complete").is_file());
+    assert!(recover_staged_copy(&approval, true, || Ok(()), || Ok(())).is_err());
+}
+
+#[test]
+fn active_recovery_refuses_live_transaction_lock() {
+    let (_dir, original) = fixture();
+    let tx = Transaction::prepare(&original).unwrap();
+    let approval = RecoveryApproval::capture(&tx).unwrap();
+    assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
+    assert!(recover_staged_copy(&approval, true, || Ok(()), || Ok(())).is_err());
+    assert!(!tx.stage_path.join("90-recovery-intent").exists());
+    assert!(!original.exists());
+}
+
+#[test]
+fn active_recovery_collision_preserves_all_copies() {
+    let (_dir, original) = fixture();
+    let tx = Transaction::prepare(&original).unwrap();
+    let approval = RecoveryApproval::capture(&tx).unwrap();
+    assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
+    let stage = tx.stage_path.clone();
+    drop(tx);
+    assert!(recover_staged_copy(
+        &approval,
+        true,
+        || fs::write(&original, b"foreign"),
+        || Ok(())
+    )
+    .is_err());
+    assert_eq!(fs::read(&original).unwrap(), b"foreign");
+    assert_eq!(fs::read(stage.join("payload")).unwrap(), b"original");
+    assert_eq!(
+        fs::read(stage.join("91-recovery-copy")).unwrap(),
+        b"original"
+    );
+    assert!(!stage.join("92-recovery-complete").exists());
+}
+
+#[test]
+fn active_recovery_interruption_after_publish_blocks_retry() {
+    let (_dir, original) = fixture();
+    let tx = Transaction::prepare(&original).unwrap();
+    let approval = RecoveryApproval::capture(&tx).unwrap();
+    assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
+    let stage = tx.stage_path.clone();
+    drop(tx);
+    assert!(
+        recover_staged_copy(&approval, true, || Ok(()), || Err(invalid("interrupted"))).is_err()
+    );
+    assert_eq!(fs::read(&original).unwrap(), b"original");
+    assert_eq!(fs::read(stage.join("payload")).unwrap(), b"original");
+    assert!(!stage.join("92-recovery-complete").exists());
+    assert!(recover_staged_copy(&approval, true, || Ok(()), || Ok(())).is_err());
+    assert_eq!(
+        inspect_restart(&original, "session-1").unwrap(),
+        RestartState::NeedsReview
+    );
+}
+
+#[test]
+fn active_recovery_interruption_before_publish_blocks_retry() {
+    let (_dir, original) = fixture();
+    let tx = Transaction::prepare(&original).unwrap();
+    let approval = RecoveryApproval::capture(&tx).unwrap();
+    assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
+    let stage = tx.stage_path.clone();
+    drop(tx);
+    assert!(
+        recover_staged_copy(&approval, true, || Err(invalid("interrupted")), || Ok(())).is_err()
+    );
+    assert!(!original.exists());
+    assert_eq!(fs::read(stage.join("payload")).unwrap(), b"original");
+    assert_eq!(
+        fs::read(stage.join("91-recovery-copy")).unwrap(),
+        b"original"
+    );
+    assert!(recover_staged_copy(&approval, true, || Ok(()), || Ok(())).is_err());
+}
+
+#[test]
+fn active_recovery_refuses_modified_approval_intent() {
+    let (_dir, original) = fixture();
+    let tx = Transaction::prepare(&original).unwrap();
+    let approval = RecoveryApproval::capture(&tx).unwrap();
+    assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
+    let stage = tx.stage_path.clone();
+    drop(tx);
+    let mut changed = approval.intent.clone();
+    changed.push(b' ');
+    fs::write(stage.join("00-intent.json"), changed).unwrap();
+    assert!(recover_staged_copy(&approval, true, || Ok(()), || Ok(())).is_err());
+    assert!(!stage.join("90-recovery-intent").exists());
+    assert_eq!(fs::read(stage.join("payload")).unwrap(), b"original");
+}
+
+#[test]
+fn active_recovery_refuses_unconfirmed_staging() {
+    let (_dir, original) = fixture();
+    let tx = Transaction::prepare(&original).unwrap();
+    let approval = RecoveryApproval::capture(&tx).unwrap();
+    assert!(tx.stage(|| {}, || Err(invalid("interrupted"))).is_err());
+    let stage = tx.stage_path.clone();
+    drop(tx);
+    assert!(recover_staged_copy(&approval, true, || Ok(()), || Ok(())).is_err());
+    assert!(!stage.join("90-recovery-intent").exists());
+    assert_eq!(fs::read(stage.join("payload")).unwrap(), b"original");
 }

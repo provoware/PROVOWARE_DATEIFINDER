@@ -1,10 +1,10 @@
 # PROVOWARE DateiFinder
 
 ## Aktueller Entwicklungsstand – 09.12.2026
-- Verifizierte Basis: Main `1c81068`, Push-Quality 48351846539 vollständig PASS. PR #121 integriert; 181 nachgewiesene Tests (84 Rust-Unit, 13 Transaktion, 82 UI, 2 Golden) auf dem geprüften PR-Dateibaum.
-- Der produktive Papierkorb bleibt beim bisherigen GIO-Pfad mit Quell-/Mount-Prüfung. Das neue Transaktionslabor ist nicht in der Oberfläche aktiviert.
-- Nächste Iteration: ausschließlich lesende Wiederanlaufdiagnose mit striktem Intent-v2-Parser, Boot-/Mount-/Staging-Abgleich und sieben neuen Regressionen. CI noch ausstehend; Zustandsbeobachtungen berechtigen nicht zu Schreiboperationen.
-- Bei unvollständigen oder widersprüchlichen Journaldaten kein automatischer Wiederholungsversuch. Keine endgültige Löschung. Native Datenträger-/Kubuntu-Endabnahme und produktive Recovery bleiben offen.
+- Verifizierte Basis: Main `8f105ed`, Push-Quality 48354356256 vollständig PASS. PR #122 integriert; 188 nachgewiesene Tests (84 Rust-Unit, 20 Transaktion, 82 UI, 2 Golden) auf dem geprüften PR-Dateibaum.
+- Der produktive Papierkorb bleibt beim bisherigen GIO-Pfad mit Quell-/Mount-Prüfung. Das Transaktionslabor ist nicht in der Oberfläche aktiviert.
+- Nächste Iteration: aktive, ausdrücklich bestätigte Kopier-Recovery eines eindeutig gestagten Originals vor Publikation. Die separat im Testaufrufer gehaltene Freigabe und Byteprobe werden vor Staging erfasst; kein produktiver persistenter Vertrauensspeicher. Maximal 1 MiB pro Fixture. Private Kopie mit Intent, fsync und No-Replace-Publikation; das gestagte Original bleibt unangetastet. Sieben zusätzliche Regressionen; CI offen.
+- Erneuter Abbruch, Konflikt, widersprüchliches Journal oder belegtes Ziel führen zur Prüfung, nicht zur automatischen Wiederholung. Keine endgültige Löschung. Dauerhafte Sitzungsidentität, Recovery nach Publikation, native Datenträger-/Kubuntu-Endabnahme und produktive Recovery bleiben offen.
 - Aktuelle Prioritäten und Fertigbedingungen: [todo.txt](todo.txt). Ältere Prüfnotizen weiter unten sind Historie.
 
 
@@ -566,3 +566,9 @@ Fehlermeldungen für Dateiaktionen unterscheiden verschwundene Quellen und verwe
 - Bewusst keine Schreib-Recovery, kein Bootwechsel-Automatismus, keine Authentizitätsgarantie bei Manipulation durch gleichberechtigte Prozesse. Die Fixture-Journale v1 werden nicht automatisch migriert. Erneute Identitätsprüfung und dauerhafte Vertrauensanker sind vor Produktivanbindung erforderlich. RC-02.2b.2b.2 / RC-03 bleiben P0.
 
 - RC-02.2b.2b.1 CI-Nachtrag: HEAD 5350be0, Quality 48352834945: Rustfmt FAIL (6 Formatierungshunks im isolierten Testmodul). Alle Hunk-Blöcke exakt aus CI übernommen, keine Änderung der Semantik. Frontend/Golden PASS. Hardening zum Prüfzeitpunkt noch laufend; vollständige neue CI erforderlich. Keine Produktivfreigabe.
+
+## RC-02.2b.2b.2a – aktive Kopier-Recovery im Testlabor (09.12.2026)
+- #122 auf 8f105ed integriert, vollständiges Main-PASS 48354356256; 188 Tests auf dem geprüften PR-HEAD b3139fb. Neuer Scope: nur bestätigtes Staging ohne Publikations-Intent; getrennt im Aufrufer vor Staging erfasste Intent- und Byte-Freigabe (1 MiB Fixture-Limit). Kooperative nichtblockierende flock-Sperre auf dem Staging-Deskriptor verhindert parallele Recovery mit laufender Fixture-Transaktion. Persistenter Intent vor privater Kopie, fsync, erneute Identitäts-/Byteprüfung, RENAME_NOREPLACE am Originalnamen, Abschlussmarker. Originalpayload bleibt erhalten; Wiederholung bei vorhandenen Recovery-Artefakten blockiert. Sieben Regressionen: Zustimmung, Sperre, Zielkollision, Abbrüche vor/nach Veröffentlichung, verändertes Intent, unbestätigtes Staging. CI noch offen.
+- Keine dauerhafte Vertrauensquelle über Prozessneustarts, keine automatische Auflösung unterbrochener Kopier-Recovery, kein Schutz gegen gleichberechtigte nicht kooperierende Prozesse, keine atomare Quellidentitätsprüfung bei rename. Kopie erhält nur Bytes und private Rechte, keine vollständigen Dateimetadaten. Keine Produktivaktivierung, keine physischen Crash-Tests. RC-02.2b.2b.2b und RC-03 bleiben P0.
+
+- RC-02.2b.2b.2a CI-Nachtrag: HEAD c400e3c, Hardening 48355236502: Rustfmt FAIL (5 Formatierungshunks im isolierten Testmodul, TIEF-Gate). Alle Hunk-Blöcke exakt aus CI übernommen, keine Änderung der Semantik. Frontend/Golden PASS auf der Ausgangsrevision; Rust-Quality zuletzt noch laufend. Nachgelagerte Hardening-Gates übersprungen, kein PASS-Nachweis. Vollständige neue CI erforderlich. Keine Produktivfreigabe.
