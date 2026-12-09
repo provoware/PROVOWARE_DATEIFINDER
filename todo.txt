@@ -21,6 +21,8 @@
 
 [P3] Mobile – echte mobile Dateiquellen, Android-/iOS-Abnahme und plattformübergreifende Vertragstests bleiben separate Folgearbeiten.
 
+[~] 2026-12-09 | P0 · #36/#20 | Altes Cache-Upgrade auf aktuellem main wiederholt. Der Hardening-Fehler lag am Quelltest mit dem bisherigen v5-Commit. Beide Workflows und Quellvertrag gemeinsam auf v6.1.0 aktualisiert. Abschluss nach erfolgreicher GitHub-CI und Push-Quality.
+
 # Abgeschlossen / eingefroren – 2026-10-06
 
 [x] Scanner-Sicherheitsgrenze – jeder eingereihte Ordner wird unmittelbar vor dem Öffnen erneut kanonisiert und gegen den freigegebenen Startordner geprüft; Symlink-Tausch-Test ergänzt.
