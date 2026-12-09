@@ -35,3 +35,5 @@
 
 .detached-summary .insights-legend button, #detached-filter-clear { border: 1px solid var(--line); background: var(--panel-bg-strong); color: var(--text-primary); border-radius: var(--radius-small); padding: 4px 8px; min-height: 28px; }
 .detached-summary button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.detached-filter-segment { cursor: pointer; }
