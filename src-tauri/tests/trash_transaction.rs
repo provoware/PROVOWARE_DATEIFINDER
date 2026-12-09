@@ -861,11 +861,7 @@ fn read_marker(stage: &File, name: &str) -> io::Result<bool> {
 }
 
 // None means absent; Some(false) means occupied but not the recorded source.
-fn observed_source(
-    directory: &File,
-    name: &OsStr,
-    intent: &Intent,
-) -> io::Result<Option<bool>> {
+fn observed_source(directory: &File, name: &OsStr, intent: &Intent) -> io::Result<Option<bool>> {
     let path = fd_path(directory).join(name);
     let file = match open_source(&path) {
         Ok(file) => file,
@@ -887,12 +883,16 @@ fn observed_source(
 fn inspect_restart(original: &Path, session: &str) -> io::Result<RestartState> {
     use RestartState::*;
     let parent_path = original.parent().ok_or_else(|| invalid("missing parent"))?;
-    let name = original.file_name().ok_or_else(|| invalid("missing name"))?;
+    let name = original
+        .file_name()
+        .ok_or_else(|| invalid("missing name"))?;
     if !original.is_absolute()
         || parent_path.canonicalize()? != parent_path
         || session.is_empty()
         || session.len() > 64
-        || !session.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        || !session
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
     {
         return Err(invalid("untrusted recovery scope"));
     }
@@ -938,8 +938,9 @@ fn inspect_restart(original: &Path, session: &str) -> io::Result<RestartState> {
             return Ok(NeedsReview);
         }
         return Ok(match (source, payload, staged, rollback, rolled) {
-            (Some(true), None, false, false, false)
-            | (Some(true), None, _, true, true) => OriginalObserved,
+            (Some(true), None, false, false, false) | (Some(true), None, _, true, true) => {
+                OriginalObserved
+            }
             (None, Some(true), false, false, false) => StagedUnconfirmed,
             (None, Some(true), true, false, false) => StagedObserved,
             _ => NeedsReview,
@@ -1060,7 +1061,10 @@ fn restart_refuses_symlink_and_inconsistent_markers() {
         inspect_restart(&original, "session-1").unwrap(),
         RestartState::NeedsReview
     );
-    assert_eq!(fs::read(tx.stage_path.join("payload")).unwrap(), b"original");
+    assert_eq!(
+        fs::read(tx.stage_path.join("payload")).unwrap(),
+        b"original"
+    );
 }
 
 #[test]
@@ -1085,10 +1089,7 @@ fn restart_requires_review_of_interrupted_reservation() {
     let tx = Transaction::prepare(&original).unwrap();
     let trash = FixtureTrash::new(original.parent().unwrap()).unwrap();
     assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
-    assert!(publish_fixture(&tx, &trash, "session-1", || {
-        Err(invalid("interrupted"))
-    })
-    .is_err());
+    assert!(publish_fixture(&tx, &trash, "session-1", || { Err(invalid("interrupted")) }).is_err());
     let payload = tx.stage_path.join("payload");
     drop(tx);
     assert_eq!(
