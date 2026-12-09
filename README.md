@@ -91,6 +91,8 @@ Lokale Dateinamen schnell durchsuchen – **Tauri 2 + Vanilla TypeScript + HTML/
 
 Die Rust-Caches in Quality und Autonomous Hardening verwenden denselben festgeschriebenen Stand von `actions/cache`. Bei einem Versionsupdate muss der Quellvertrag in `tests/hardening/source-contracts.mjs` denselben Commit prüfen.
 
+Die Seitenleisten-Schaltflächen werden von Vorleseprogrammen über ihre Textbeschriftung erkannt. Die sichtbaren Symbole sind dekorativ.
+
 Dateinamen in der Trefferliste sind in kompakten und mobilen Ansichten mindestens 12 CSS-Pixel groß. Die Zeilenhöhen für das Scrollen großer Trefferlisten bleiben konstant.
 
 ## Schnellstart
