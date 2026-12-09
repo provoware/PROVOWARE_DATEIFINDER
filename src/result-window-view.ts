@@ -99,7 +99,10 @@ function controls(): void {
   for (const kind of actionKinds) actionButtons[kind].disabled = busy || !!activeFilter || !current?.actions[kind];
   for (const checkbox of ui.rows.querySelectorAll<HTMLInputElement>("input[type=checkbox]")) checkbox.disabled = busy || !!activeFilter || !!current?.filtered;
   clearFilter.disabled = busy || !activeFilter;
-  for (const button of summaryLegend.querySelectorAll<HTMLButtonElement>("button")) button.disabled = busy || !current;
+  for (const button of summaryLegend.querySelectorAll<HTMLButtonElement>("button")) {
+    button.disabled = !current;
+    button.setAttribute("aria-disabled", String(busy || !current));
+  }
   filterStatus.textContent = activeFilter ? `Filter: ${activeLabel} · Nur Ansicht; Dateiaktionen nach Zurücksetzen.` : "Kein Diagrammfilter";
 }
 function renderFolders(page: Page | null): void {
@@ -125,7 +128,11 @@ function renderFolders(page: Page | null): void {
     folderList.append(item);
   }
 }
+let renderedSummaryKey = "";
 function renderSummary(page: Page | null): void {
+  const key = JSON.stringify([page?.filtered ? page.session.slice(7) : page?.session, page?.summary, page?.sourceTotal, page?.searching, page?.limitReached, summaryMode.value]);
+  if (key === renderedSummaryKey) return;
+  renderedSummaryKey = key;
   summaryChart.replaceChildren();
   summaryLegend.replaceChildren();
   if (!page?.summary) {
@@ -153,9 +160,10 @@ function renderSummary(page: Page | null): void {
     const filter = chartFilterAt(s, mode, index);
     button.disabled = busy || !filter;
     const applyFilter = () => {
-      if (!filter || busy || stopped || document.hidden || current !== page) return;
-      const session = page.filtered ? activeFilter?.session : page.session;
-      if (!session) return;
+      if (!filter || busy || stopped || document.hidden || !current) return;
+      const session = current.filtered ? activeFilter?.session : current.session;
+      const renderedSession = page.filtered ? page.session.slice(7) : page.session;
+      if (!session || session !== renderedSession) return;
       activeFilter = { session, filter };
       activeLabel = group.label;
       void refresh(0);

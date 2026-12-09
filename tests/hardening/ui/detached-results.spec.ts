@@ -144,7 +144,18 @@ test("chart filter requests whole-result projection and blocks actions until res
   await page.goto("/results.html");
   await expect(page.locator("#detached-count")).toHaveText("2 Treffer");
   await page.getByText("Trefferstatistik", { exact: true }).click();
-  await page.getByRole("button", { name: "Bilder: 1" }).click();
+  const imageFilter = page.getByRole("button", { name: "Bilder: 1", exact: true });
+  await imageFilter.focus();
+  await expect(imageFilter).toBeFocused();
+  await page.evaluate(() => {
+    const node = document.querySelector("#detached-summary-legend button");
+    Object.assign(window, { __initialFilterButton__: node });
+    document.querySelector<HTMLButtonElement>("#detached-refresh")?.click();
+  });
+  await expect(page.getByRole("button", { name: "Aktualisieren", exact: true })).toBeEnabled();
+  expect(await page.evaluate(() => document.querySelector("#detached-summary-legend button") === (window as unknown as { __initialFilterButton__: unknown }).__initialFilterButton__)).toBe(true);
+  await expect(imageFilter).toBeFocused();
+  await imageFilter.press("Enter");
   await expect(page.locator("#detached-count")).toHaveText("1 von 2 Treffer");
   expect(await page.evaluate(() => (window as unknown as { __lastChartFilter__: unknown }).__lastChartFilter__)).toEqual({ session: "test", filter: { mode: "type", key: "image" } });
   await expect(page.getByRole("checkbox")).toBeDisabled();
