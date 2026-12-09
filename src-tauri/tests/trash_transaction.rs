@@ -405,10 +405,7 @@ fn private_trash_directory(path: &Path) -> io::Result<File> {
     let meta = file.metadata()?;
     // SAFETY: geteuid has no arguments.
     let uid = unsafe { libc::geteuid() };
-    if meta.uid() != uid
-        || meta.mode() & 0o777 != 0o700
-        || fs::read_link(fd_path(&file))? != path
-    {
+    if meta.uid() != uid || meta.mode() & 0o777 != 0o700 || fs::read_link(fd_path(&file))? != path {
         return Err(invalid("unsafe fixture trash directory"));
     }
     Ok(file)
@@ -443,7 +440,10 @@ impl FixtureTrash {
 fn absent(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Ok(_) => Err(io::Error::new(io::ErrorKind::AlreadyExists, "trash name occupied")),
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "trash name occupied",
+        )),
         Err(error) => Err(error),
     }
 }
@@ -515,7 +515,12 @@ fn publish_fixture(
     }
     // No overwrite, including collision after reservation. An interrupted or
     // conflicting publication is intentionally not retried or erased here.
-    rename_noreplace(&tx.stage, OsStr::new("payload"), &trash.files, OsStr::new(name))?;
+    rename_noreplace(
+        &tx.stage,
+        OsStr::new("payload"),
+        &trash.files,
+        OsStr::new(name),
+    )?;
     trash.files.sync_all()?;
     tx.stage.sync_all()?;
     if !trash.unchanged() || !same_file(&held, &fs::symlink_metadata(&target)?) {
