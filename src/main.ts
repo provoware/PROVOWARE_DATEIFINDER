@@ -1045,10 +1045,13 @@ function renderVisibleResultRows(): void {
     row.dataset.fileId = file.id;
     row.style.transform = `translateY(${index * rowHeight}px)`;
     row.setAttribute("aria-pressed", String(state.selectedIds.has(file.id)));
+    if (state.previewId === file.id) row.setAttribute("aria-current", "true");
+    row.setAttribute("aria-description", "Enter: Vorschau. Leertaste: Häkchen umschalten.");
     row.setAttribute("aria-label", `${file.displayName}, Treffer ${index + 1} von ${state.results.length}`);
 
     const checkbox = document.createElement("span");
     checkbox.className = "row-check";
+    checkbox.title = "Häkchen für die Sammelauswahl umschalten";
     checkbox.textContent = state.selectedIds.has(file.id) ? "✓" : "";
     checkbox.setAttribute("aria-hidden", "true");
 
@@ -1074,16 +1077,25 @@ function renderVisibleResultRows(): void {
     date.textContent = formatResultRowDate(file.modifiedAt);
 
     row.append(checkbox, icon, name, path, size, date);
-    row.addEventListener("click", () => {
-      if (state.selectedIds.has(file.id)) {
-        state.selectedIds.delete(file.id);
-      } else {
-        state.selectedIds.add(file.id);
-      }
+    const toggleChecked = () => {
+      if (state.fileActionBusy) return;
+      if (state.selectedIds.has(file.id)) state.selectedIds.delete(file.id);
+      else state.selectedIds.add(file.id);
+    };
+    row.addEventListener("click", (event) => {
+      if (event.target instanceof Node && checkbox.contains(event.target)) toggleChecked();
       state.previewId = file.id;
       render();
     });
     row.addEventListener("keydown", (event) => {
+      if (event.key === " ") {
+        event.preventDefault();
+        if (event.repeat) return;
+        toggleChecked();
+        state.previewId = file.id;
+        render();
+        return;
+      }
       const targetIndex = event.key === "ArrowDown"
         ? index + 1
         : event.key === "ArrowUp"
@@ -1098,6 +1110,7 @@ function renderVisibleResultRows(): void {
       state.previewId = state.results[targetIndex]?.id ?? state.previewId;
       resultWindowState.invalidate();
       focusResultAt(targetIndex);
+      renderPreview();
     });
 
     canvas.append(row);
@@ -1305,7 +1318,9 @@ async function startFileAction(): Promise<void> {
   const { root, files, previewOnly } = actionTarget;
   const live = new Map(state.results.map((file) => [file.id, file]));
   if (root !== state.sourcePathKey || !files.length || files.length > 100
-    || (previewOnly && (files.length !== 1 || currentPreview()?.id !== files[0].id)) || files.some((file) => {
+    || (previewOnly && (files.length !== 1 || currentPreview()?.id !== files[0]?.id))
+    || (!previewOnly && (state.selectedIds.size !== files.length || files.some((file) => !state.selectedIds.has(file.id))))
+    || files.some((file) => {
     const current = live.get(file.id);
     return !current || current.pathKey !== file.pathKey || current.fileIdentity !== file.fileIdentity || current.modifiedAt !== file.modifiedAt || current.sizeBytes !== file.sizeBytes;
   })) {
@@ -1356,7 +1371,7 @@ async function startFileAction(): Promise<void> {
         if (isFolderCountSort(state.sort)) state.results = sortResults(state.results, state.sort);
         findingsStats = createFindingsStats();
         if (liveStatisticsEnabled) addFindingsBatch(findingsStats, state.results);
-        state.previewId = null;
+        if (state.previewId && movedIds.has(state.previewId)) state.previewId = null;
       }
       if (!previewOnly || selectedAction !== "copy") {
         for (const file of files) state.selectedIds.delete(file.id);
@@ -1380,7 +1395,7 @@ async function startFileAction(): Promise<void> {
       for (const id of completedIds) state.selectedIds.delete(id);
       findingsStats = createFindingsStats();
       if (liveStatisticsEnabled) addFindingsBatch(findingsStats, state.results);
-      state.previewId = null;
+      if (state.previewId && completedIds.has(state.previewId)) state.previewId = null;
     }
     ui.fileActionFeedback.textContent = `⚠ ${message} Originale und Ziel bitte prüfen.${completed > 0 ? " Bereits verschobene Treffer wurden aus der Liste genommen." : ""} Suche anschließend erneut starten.`;
     setStatus("Dateiaktion nicht vollständig", message, "warning");

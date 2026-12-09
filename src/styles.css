@@ -1670,3 +1670,7 @@ body[data-theme="orange"] {
 #media-preview-status { font-size: 11px; overflow-wrap: anywhere; }
 #media-preview-status:empty { display: none; }
 #media-preview-open { flex-shrink: 0; align-self: start; }
+
+/* An outlined preview row is distinct from the filled checkbox selection. */
+.result-row[aria-current="true"] { outline: 1px solid var(--accent); outline-offset: -1px; }
+.row-check { cursor: pointer; }

@@ -322,7 +322,7 @@ test("result selection keeps keyboard focus and exposes a concise selection summ
   const row = page.locator(".result-row").first();
   await expect(row).toBeVisible();
   await row.focus();
-  await row.click();
+  await row.press("Space");
 
   await expect(row).toBeFocused();
   await expect(row).toHaveAttribute("aria-pressed", "true");
@@ -340,7 +340,7 @@ for (const action of ["copy", "move", "zip"] as const) {
     await page.locator("#query-input").fill("rechnung");
     await page.locator("#search-button").click();
     await expect(page.locator("#status-title")).toHaveText("1 Datei gefunden");
-    await page.locator(".result-row").click();
+    await page.locator(".result-row .row-check").click();
     await expect(page.locator("#file-action-toolbar")).toBeVisible();
     await page.locator(`#action-${action}`).click();
     await expect(page.locator("#file-action-dialog")).toBeVisible();
@@ -373,7 +373,7 @@ test("in-progress file operation can be cancelled without closing the safety dia
   await page.locator("#query-input").fill("rechnung");
   await page.locator("#search-button").click();
   await expect(page.locator("#status-title")).toHaveText("1 Datei gefunden");
-  await page.locator(".result-row").click();
+  await page.locator(".result-row .row-check").click();
   await page.locator("#action-copy").click();
   await page.locator("#file-action-start").click();
   await expect(page.locator("#file-action-cancel")).toHaveText("■ Abbrechen");
@@ -941,8 +941,8 @@ for (const action of ["copy", "move"] as const) {
     await page.locator("#query-input").fill("pdf");
     await page.locator("#search-button").click();
     await expect(page.locator("#status-title")).toHaveText("2 Dateien gefunden");
-    await page.locator(".result-row").nth(0).click();
-    await page.locator(".result-row").nth(1).click();
+    await page.locator(".result-row").nth(0).locator(".row-check").click();
+    await page.locator(".result-row").nth(1).locator(".row-check").click();
     await expect(page.locator("#selection-summary")).toContainText("2 Dateien ausgewählt");
     await page.locator("#preview-" + action).click();
     await expect(page.locator("#file-action-summary")).toContainText("Nur Vorschau-Datei: b.pdf");
@@ -969,8 +969,8 @@ for (const outcome of ["success", "unresolved", "cancel", "unsupported"] as cons
     await page.locator("#query-input").fill("pdf");
     await page.locator("#search-button").click();
     await expect(page.locator("#status-title")).toHaveText("2 Dateien gefunden");
-    await page.locator(".result-row").nth(0).click();
-    await page.locator(".result-row").nth(1).click();
+    await page.locator(".result-row").nth(0).locator(".row-check").click();
+    await page.locator(".result-row").nth(1).locator(".row-check").click();
     await page.locator("#preview-trash").click();
     await expect(page.locator("#file-action-summary")).toContainText("Nur Vorschau-Datei: b.pdf");
     await expect(page.locator("#file-action-create-folder-label")).toBeHidden();
@@ -1389,3 +1389,34 @@ test("oversized video offers the system player instead of loading a buffer", asy
   await expect(page.locator("#video-preview")).toBeHidden();
   await expect(page.locator("#media-preview-open")).toBeVisible();
 });
+
+for (const action of ["copy", "move", "trash"] as const) {
+  test("preview " + action + " targets unchecked C; batch action targets checked A and B", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await installSearchAdapter(page, { itemCount: 3, names: ["a.pdf", "b.pdf", "c.pdf"], linuxTrash: "success" });
+    await searchImageFixtures(page);
+    const rows = page.locator(".result-row");
+    await rows.nth(0).locator(".row-check").click();
+    await rows.nth(1).locator(".row-check").click();
+    await rows.nth(2).locator(".file-name").click();
+    await expect(rows.nth(2)).toHaveAttribute("aria-pressed", "false");
+    await expect(rows.nth(2)).toHaveAttribute("aria-current", "true");
+    await expect(page.locator("#preview-name")).toHaveText("c.pdf");
+    await expect(page.locator("#selection-summary")).toHaveText("2 Dateien ausgewählt.");
+    await page.locator("#preview-" + action).click();
+    await expect(page.locator("#file-action-summary")).toContainText("Nur Vorschau-Datei: c.pdf");
+    await page.locator("#file-action-start").click();
+    await expect(page.locator("#file-action-start")).toBeDisabled();
+    const request = () => page.evaluate(() => (window as typeof window & {
+      __lastFileActionRequest?: Record<string, unknown>;
+    }).__lastFileActionRequest);
+    await expect.poll(request).toMatchObject({ action, pathKeys: ["invoice-key-2"] });
+    await expect(page.locator("#file-action-feedback")).toContainText(action === "trash" ? "Datei im Systempapierkorb" : "erfolgreich geprüft und gespeichert");
+    await page.locator("#file-action-cancel").click();
+    await expect(page.locator("#selection-summary")).toHaveText("2 Dateien ausgewählt.");
+    await page.locator("#action-copy").click();
+    await page.locator("#file-action-start").click();
+    await expect.poll(request).toMatchObject({ action: "copy", pathKeys: ["invoice-key-0", "invoice-key-1"] });
+    await expect(page.locator("#file-action-feedback")).toContainText("erfolgreich geprüft und gespeichert");
+  });
+}
