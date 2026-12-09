@@ -222,6 +222,7 @@ interface BrowserTestAdapter {
   restoreSavedRoot(path: string): Promise<PickedRoot>;
   previewText(rootPathKey: string, pathKey: string): Promise<string>;
   previewImage(rootPathKey: string, pathKey: string): Promise<ArrayBuffer>;
+  previewMedia(rootPathKey: string, pathKey: string): Promise<ArrayBuffer>;
   importSearchPresets(): Promise<string | null>;
   exportSearchPresets(contents: string): Promise<boolean>;
   executeFileAction(request: FileActionRequest): Promise<FileActionResult | null>;
@@ -267,6 +268,11 @@ async function previewText(rootPathKey: string, pathKey: string): Promise<string
 async function previewImage(rootPathKey: string, pathKey: string): Promise<ArrayBuffer> {
   if (browserTestAdapter?.previewImage) return browserTestAdapter.previewImage(rootPathKey, pathKey);
   return invoke<ArrayBuffer>("preview_image", { rootPathKey, pathKey });
+}
+
+async function previewMedia(rootPathKey: string, pathKey: string): Promise<ArrayBuffer> {
+  if (browserTestAdapter?.previewMedia) return browserTestAdapter.previewMedia(rootPathKey, pathKey);
+  return invoke<ArrayBuffer>("preview_media", { rootPathKey, pathKey });
 }
 
 async function importSearchPresets(): Promise<string | null> {
@@ -393,8 +399,18 @@ let imageUrl: string | null = null;
 let imageFailure: { caption: string; detail: string } | null = null;
 let imageWorking = false;
 let pendingImage: { root: string; path: string; mime: string; generation: number } | null = null;
+let previewZoom = 100;
+const MAX_MEDIA_BYTES = 16 * 1024 * 1024;
+const mediaTypes: Readonly<Record<string, string>> = {
+  mp3: "audio/mpeg", wav: "audio/wav", flac: "audio/flac", ogg: "audio/ogg",
+  m4a: "audio/mp4", aac: "audio/aac", mp4: "video/mp4", webm: "video/webm",
+  ogv: "video/ogg", mov: "video/quicktime", mkv: "video/x-matroska",
+};
+let mediaUrl: string | null = null;
+let mediaWorking = false;
+let pendingMedia: { root: string; path: string; mime: string; generation: number } | null = null;
 let selectedAction: FileActionKind = "copy";
-let actionTarget: { root: string; files: FileEntry[] } | null = null;
+let actionTarget: { root: string; files: FileEntry[]; previewOnly: boolean } | null = null;
 let activeFileActionSession: string | null = null;
 let recoveryTarget: { root: string; sessionId: string } | null = null;
 
@@ -498,6 +514,13 @@ const ui = {
   previewName: byId<HTMLElement>("preview-name"),
   previewVisual: byId<HTMLElement>("preview-visual"),
   imagePreview: byId<HTMLImageElement>("image-preview"),
+  imageScroll: byId<HTMLElement>("image-preview-scroll"),
+  mediaPreview: byId<HTMLElement>("media-preview"),
+  audioPreview: byId<HTMLAudioElement>("audio-preview"),
+  videoPreview: byId<HTMLVideoElement>("video-preview"),
+  videoScroll: byId<HTMLElement>("video-preview-scroll"),
+  mediaStatus: byId<HTMLElement>("media-preview-status"),
+  mediaOpen: byId<HTMLButtonElement>("media-preview-open"),
   textPreview: byId<HTMLElement>("text-preview"),
   previewSummary: byId<HTMLElement>("preview-summary"),
   previewPath: byId<HTMLElement>("preview-path"),
@@ -724,12 +747,79 @@ function selectedFiles(): FileEntry[] {
 }
 
 function clearImagePreview(): void {
+  ui.imageScroll.hidden = true;
   ui.imagePreview.hidden = true;
   ui.imagePreview.onload = null;
   ui.imagePreview.onerror = null;
   ui.imagePreview.removeAttribute("src");
   if (imageUrl) URL.revokeObjectURL(imageUrl);
   imageUrl = null;
+}
+
+function setPreviewZoom(percent: number): void {
+  previewZoom = Math.max(50, Math.min(300, percent));
+  ui.imagePreview.style.width = `calc(${previewZoom}% - 16px)`;
+  ui.imagePreview.style.height = `${previewZoom}%`;
+  ui.textPreview.style.fontSize = `${11 * previewZoom / 100}px`;
+  ui.videoPreview.style.width = `${previewZoom}%`;
+  ui.videoPreview.style.height = `${previewZoom}%`;
+  ui.imageScroll.title = ui.textPreview.title = ui.videoScroll.title =
+    `Vorschau: ${previewZoom}% · Strg + Mausrad · Strg + 0 zurücksetzen`;
+}
+
+function clearMediaPreview(): void {
+  pendingMedia = null;
+  for (const player of [ui.audioPreview, ui.videoPreview]) {
+    player.onerror = null;
+    player.pause();
+    player.hidden = true;
+    if (player.hasAttribute("src")) {
+      player.removeAttribute("src");
+      player.load();
+    }
+  }
+  if (mediaUrl) URL.revokeObjectURL(mediaUrl);
+  mediaUrl = null;
+  ui.videoScroll.hidden = true;
+  ui.mediaPreview.hidden = true;
+  ui.mediaStatus.textContent = "";
+}
+
+async function drainMediaPreview(): Promise<void> {
+  if (mediaWorking) return;
+  mediaWorking = true;
+  try {
+    while (pendingMedia) {
+      const request = pendingMedia;
+      pendingMedia = null;
+      try {
+        const bytes = await previewMedia(request.root, request.path);
+        if (request.generation !== previewGeneration) continue;
+        if (!(bytes instanceof ArrayBuffer) || !bytes.byteLength || bytes.byteLength > MAX_MEDIA_BYTES) {
+          throw new Error("Ungültige oder zu große Mediendatei.");
+        }
+        const player = request.mime.startsWith("video/") ? ui.videoPreview : ui.audioPreview;
+        const url = URL.createObjectURL(new Blob([bytes], { type: request.mime }));
+        mediaUrl = url;
+        player.onerror = () => {
+          if (request.generation !== previewGeneration || mediaUrl !== url) return;
+          clearMediaPreview();
+          ui.mediaPreview.hidden = false;
+          ui.mediaStatus.textContent = "Format oder Codec nicht abspielbar. Im Systemplayer öffnen.";
+        };
+        player.hidden = false;
+        ui.videoScroll.hidden = player !== ui.videoPreview;
+        ui.mediaStatus.textContent = "";
+        player.src = url;
+      } catch (error) {
+        if (request.generation === previewGeneration) {
+          ui.mediaStatus.textContent = "Vorschau nicht verfügbar: " + safeMessage(error);
+        }
+      }
+    }
+  } finally {
+    mediaWorking = false;
+  }
 }
 
 function changePreviewRequest(key: string): boolean {
@@ -739,6 +829,8 @@ function changePreviewRequest(key: string): boolean {
   pendingImage = null;
   imageFailure = null;
   clearImagePreview();
+  clearMediaPreview();
+  setPreviewZoom(100);
   return true;
 }
 
@@ -765,6 +857,7 @@ async function drainImagePreview(): Promise<void> {
         ui.imagePreview.onload = () => {
           if (request.generation !== previewGeneration || imageUrl !== url) return;
           ui.imagePreview.hidden = false;
+          ui.imageScroll.hidden = false;
           ui.previewVisual.hidden = true;
         };
         ui.imagePreview.onerror = () => {
@@ -832,17 +925,30 @@ function renderPreview(): void {
   const previewable = new Set(["txt", "md", "csv", "json", "log", "ini", "toml", "yaml", "yml", "xml", "html", "htm", "css", "js", "ts", "py", "rs", "sh", "conf"])
     .has(file.extension.toLowerCase());
   const extension = file.extension.toLowerCase();
+  const mediaMime = Object.hasOwn(mediaTypes, extension) ? mediaTypes[extension] : null;
   const imageMime = extension === "png" ? "image/png" : ["jpg", "jpeg"].includes(extension) ? "image/jpeg" : null;
   const rootKey = state.sourcePathKey;
   const requestKey = rootKey ? JSON.stringify([rootKey, file.pathKey, file.sizeBytes, file.modifiedAt, extension]) : "";
   const changed = changePreviewRequest(requestKey);
-  ui.previewVisual.hidden = previewable || !ui.imagePreview.hidden;
+  ui.previewVisual.hidden = previewable || Boolean(mediaMime) || !ui.imagePreview.hidden;
   ui.textPreview.hidden = !previewable;
   if (imageFailure) {
     ui.previewVisual.dataset.caption = imageFailure.caption;
     ui.previewSummary.textContent += " · " + imageFailure.detail;
   }
-  if (previewable && rootKey) {
+  if (mediaMime && rootKey) {
+    ui.mediaPreview.hidden = false;
+    ui.mediaOpen.disabled = !state.platform.canOpenFile || state.fileActionBusy;
+    if (changed) {
+      if (file.sizeBytes > MAX_MEDIA_BYTES || file.sizeBytes <= 0) {
+        ui.mediaStatus.textContent = "Interne Vorschau bis 16 MiB. Im Systemplayer öffnen.";
+      } else {
+        ui.mediaStatus.textContent = "Medienvorschau wird geladen …";
+        pendingMedia = { root: rootKey, path: file.pathKey, mime: mediaMime, generation: previewGeneration };
+        void drainMediaPreview();
+      }
+    }
+  } else if (previewable && rootKey) {
     if (changed) {
       const generation = previewGeneration;
       ui.textPreview.textContent = "Textvorschau wird geladen …";
@@ -939,10 +1045,13 @@ function renderVisibleResultRows(): void {
     row.dataset.fileId = file.id;
     row.style.transform = `translateY(${index * rowHeight}px)`;
     row.setAttribute("aria-pressed", String(state.selectedIds.has(file.id)));
+    if (state.previewId === file.id) row.setAttribute("aria-current", "true");
+    row.setAttribute("aria-description", "Enter: Vorschau. Leertaste: Häkchen umschalten.");
     row.setAttribute("aria-label", `${file.displayName}, Treffer ${index + 1} von ${state.results.length}`);
 
     const checkbox = document.createElement("span");
     checkbox.className = "row-check";
+    checkbox.title = "Häkchen für die Sammelauswahl umschalten";
     checkbox.textContent = state.selectedIds.has(file.id) ? "✓" : "";
     checkbox.setAttribute("aria-hidden", "true");
 
@@ -968,16 +1077,25 @@ function renderVisibleResultRows(): void {
     date.textContent = formatResultRowDate(file.modifiedAt);
 
     row.append(checkbox, icon, name, path, size, date);
-    row.addEventListener("click", () => {
-      if (state.selectedIds.has(file.id)) {
-        state.selectedIds.delete(file.id);
-      } else {
-        state.selectedIds.add(file.id);
-      }
+    const toggleChecked = () => {
+      if (state.fileActionBusy) return;
+      if (state.selectedIds.has(file.id)) state.selectedIds.delete(file.id);
+      else state.selectedIds.add(file.id);
+    };
+    row.addEventListener("click", (event) => {
+      if (event.target instanceof Node && checkbox.contains(event.target)) toggleChecked();
       state.previewId = file.id;
       render();
     });
     row.addEventListener("keydown", (event) => {
+      if (event.key === " ") {
+        event.preventDefault();
+        if (event.repeat) return;
+        toggleChecked();
+        state.previewId = file.id;
+        render();
+        return;
+      }
       const targetIndex = event.key === "ArrowDown"
         ? index + 1
         : event.key === "ArrowUp"
@@ -992,6 +1110,7 @@ function renderVisibleResultRows(): void {
       state.previewId = state.results[targetIndex]?.id ?? state.previewId;
       resultWindowState.invalidate();
       focusResultAt(targetIndex);
+      renderPreview();
     });
 
     canvas.append(row);
@@ -1131,7 +1250,7 @@ function showFileAction(kind: FileActionKind, previewOnly = false): void {
   recoveryTarget = null;
   ui.fileActionRecover.hidden = true;
   selectedAction = kind;
-  actionTarget = { root: state.sourcePathKey, files: [...selected] };
+  actionTarget = { root: state.sourcePathKey, files: [...selected], previewOnly };
   ui.fileActionTitle.textContent = kind === "trash" ? "In Papierkorb verschieben" : kind === "copy" ? "Dateien kopieren" : kind === "move" ? "Dateien verschieben" : "ZIP-Archiv erstellen";
   ui.fileActionDescription.textContent = kind === "trash"
     ? "Nur die angezeigte Datei wird in den Systempapierkorb verschoben."
@@ -1196,9 +1315,12 @@ async function requestFileActionCancel(): Promise<void> {
 
 async function startFileAction(): Promise<void> {
   if (state.fileActionBusy || state.searching || !state.sourcePathKey || !actionTarget || !ui.fileActionDialog.open) return;
-  const { root, files } = actionTarget;
+  const { root, files, previewOnly } = actionTarget;
   const live = new Map(state.results.map((file) => [file.id, file]));
-  if (root !== state.sourcePathKey || !files.length || files.length > 100 || files.some((file) => {
+  if (root !== state.sourcePathKey || !files.length || files.length > 100
+    || (previewOnly && (files.length !== 1 || currentPreview()?.id !== files[0]?.id))
+    || (!previewOnly && (state.selectedIds.size !== files.length || files.some((file) => !state.selectedIds.has(file.id))))
+    || files.some((file) => {
     const current = live.get(file.id);
     return !current || current.pathKey !== file.pathKey || current.fileIdentity !== file.fileIdentity || current.modifiedAt !== file.modifiedAt || current.sizeBytes !== file.sizeBytes;
   })) {
@@ -1219,6 +1341,8 @@ async function startFileAction(): Promise<void> {
     expectedIdentities: files.map((file) => file.fileIdentity ?? null),
     action: selectedAction, newFolderName, archiveName,
   };
+  ui.audioPreview.pause();
+  ui.videoPreview.pause();
   state.fileActionBusy = true;
   activeFileActionSession = request.sessionId;
   ui.fileActionStart.disabled = true;
@@ -1247,9 +1371,11 @@ async function startFileAction(): Promise<void> {
         if (isFolderCountSort(state.sort)) state.results = sortResults(state.results, state.sort);
         findingsStats = createFindingsStats();
         if (liveStatisticsEnabled) addFindingsBatch(findingsStats, state.results);
-        state.previewId = null;
+        if (state.previewId && movedIds.has(state.previewId)) state.previewId = null;
       }
-      for (const file of files) state.selectedIds.delete(file.id);
+      if (!previewOnly || selectedAction !== "copy") {
+        for (const file of files) state.selectedIds.delete(file.id);
+      }
       if (selectedAction === "trash" && result.recoveryAvailable === true) {
         recoveryTarget = { root, sessionId: request.sessionId };
         ui.fileActionRecover.hidden = false;
@@ -1269,7 +1395,7 @@ async function startFileAction(): Promise<void> {
       for (const id of completedIds) state.selectedIds.delete(id);
       findingsStats = createFindingsStats();
       if (liveStatisticsEnabled) addFindingsBatch(findingsStats, state.results);
-      state.previewId = null;
+      if (state.previewId && completedIds.has(state.previewId)) state.previewId = null;
     }
     ui.fileActionFeedback.textContent = `⚠ ${message} Originale und Ziel bitte prüfen.${completed > 0 ? " Bereits verschobene Treffer wurden aus der Liste genommen." : ""} Suche anschließend erneut starten.`;
     setStatus("Dateiaktion nicht vollständig", message, "warning");
@@ -1689,6 +1815,16 @@ async function initialize(): Promise<void> {
     }
   });
 
+  ui.mediaOpen.addEventListener("click", () => {
+    const file = currentPreview();
+    const root = state.sourcePathKey;
+    if (!file || !root || state.fileActionBusy || !state.platform.canOpenFile) return;
+    ui.audioPreview.pause();
+    ui.videoPreview.pause();
+    void openFile(root, file.pathKey).catch((error) => {
+      setStatus("Datei konnte nicht geöffnet werden", safeMessage(error), "error");
+    });
+  });
   ui.previewCopy.addEventListener("click", () => showFileAction("copy", true));
   ui.previewMove.addEventListener("click", () => showFileAction("move", true));
   ui.previewTrash.addEventListener("click", () => showFileAction("trash", true));
@@ -1919,11 +2055,21 @@ async function initialize(): Promise<void> {
   window.addEventListener("wheel", (event) => {
     if (!event.ctrlKey || event.deltaY === 0) return;
     event.preventDefault();
+    if (event.target instanceof Node && byId<HTMLElement>("preview-pane").contains(event.target)) {
+      if (!ui.imagePreview.hidden || !ui.textPreview.hidden || !ui.videoPreview.hidden) {
+        setPreviewZoom(previewZoom + (event.deltaY < 0 ? 10 : -10));
+      }
+      return;
+    }
     void changeZoom(currentZoom + (event.deltaY < 0 ? 0.1 : -0.1));
   }, { passive: false });
   window.addEventListener("keydown", (event) => {
     if (!event.ctrlKey || event.altKey) return;
-    if (event.key === "0") { event.preventDefault(); void changeZoom(1); }
+    if (event.key === "0") {
+      event.preventDefault();
+      if (event.target instanceof Node && byId<HTMLElement>("preview-pane").contains(event.target)) setPreviewZoom(100);
+      else void changeZoom(1);
+    }
     if (event.shiftKey && event.key.toLowerCase() === "s") { event.preventDefault(); showSavedPresets(); }
   });
   function changeTheme(value: string): void {

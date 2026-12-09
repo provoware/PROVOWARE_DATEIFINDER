@@ -3,6 +3,8 @@ mod file_actions;
 #[cfg(any(target_os = "linux", test))]
 mod image_preview;
 #[cfg(target_os = "linux")]
+mod media_preview;
+#[cfg(target_os = "linux")]
 mod preview_cache;
 mod quick_notes;
 #[cfg(target_os = "linux")]
@@ -1061,6 +1063,48 @@ async fn preview_image(
     }
 }
 
+// A second independent request cannot allocate another media buffer.
+#[cfg(target_os = "linux")]
+static MEDIA_PREVIEW_BUSY: AtomicBool = AtomicBool::new(false);
+
+#[cfg(target_os = "linux")]
+struct MediaPreviewGuard;
+
+#[cfg(target_os = "linux")]
+impl Drop for MediaPreviewGuard {
+    fn drop(&mut self) {
+        MEDIA_PREVIEW_BUSY.store(false, Ordering::Release);
+    }
+}
+
+#[tauri::command]
+async fn preview_media(
+    allowed_roots: State<'_, AllowedRoots>,
+    root_path_key: String,
+    path_key: String,
+) -> Result<tauri::ipc::Response, String> {
+    #[cfg(target_os = "linux")]
+    {
+        if MEDIA_PREVIEW_BUSY.swap(true, Ordering::AcqRel) {
+            return Err("Eine Medienvorschau wird bereits geladen.".into());
+        }
+        let guard = MediaPreviewGuard;
+        let roots = allowed_roots.inner().clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let _guard = guard;
+            let file = validated_allowed_file(&roots, &root_path_key, &path_key)?;
+            media_preview::read_media(&file).map(tauri::ipc::Response::new)
+        })
+        .await
+        .map_err(|error| format!("Medienvorschau konnte nicht abgeschlossen werden: {error}"))?
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (allowed_roots, root_path_key, path_key);
+        Err("Interne Medienvorschau wird auf dieser Plattform noch nicht unterstützt.".into())
+    }
+}
+
 #[tauri::command]
 async fn execute_file_action(
     app: AppHandle,
@@ -1915,6 +1959,7 @@ pub fn run() {
             reveal_file,
             preview_text,
             preview_image,
+            preview_media,
             export_results,
             append_quick_note,
             import_search_presets,

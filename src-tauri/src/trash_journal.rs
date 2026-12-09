@@ -121,9 +121,10 @@ impl TrashJournal {
             return Err("Keine eindeutig zugeordnete Datei im freigegebenen Suchort. Bitte Systempapierkorb verwenden.".into());
         }
         let original = decode_hex(&record.original_path_hex).ok_or("Originalpfad ungültig.")?;
-        let anchor = record.recovery_anchor.as_deref().ok_or(
-            "Datenträgeridentität fehlt. Bitte Systempapierkorb verwenden.",
-        )?;
+        let anchor = record
+            .recovery_anchor
+            .as_deref()
+            .ok_or("Datenträgeridentität fehlt. Bitte Systempapierkorb verwenden.")?;
         if crate::trash_lookup::recovery_anchor(&original).as_deref() != Some(anchor) {
             return Err("Datenträger oder Originalordner wurde verändert.".into());
         }
@@ -312,8 +313,7 @@ mod tests {
         let parent = root.join("source");
         fs::create_dir(&parent).unwrap();
         let original = parent.join("file");
-        let journal =
-            TrashJournal::prepare(&root, "action-swap", &root, &original, "id").unwrap();
+        let journal = TrashJournal::prepare(&root, "action-swap", &root, &original, "id").unwrap();
         assert!(journal.recovery_anchor_matches());
         let record_path = journal.record_path.clone();
         fs::rename(&parent, root.join("old")).unwrap();

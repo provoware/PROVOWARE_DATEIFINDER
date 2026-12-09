@@ -13,6 +13,7 @@ fn main() {
             "reveal_file",
             "preview_text",
             "preview_image",
+            "preview_media",
             "export_results",
             "append_quick_note",
             "import_search_presets",

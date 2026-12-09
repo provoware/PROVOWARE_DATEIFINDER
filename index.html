@@ -135,7 +135,17 @@
             <div class="panel-heading"><h2 id="preview-title"><span class="accent-dot"></span> Vorschau</h2></div>
             <div id="preview-media" class="preview-media">
               <div id="preview-visual" class="preview-visual" data-kind="empty" data-symbol="⌕" data-caption="Datei auswählen" aria-hidden="true"><div class="preview-sun"></div><div class="preview-wave"></div></div>
-              <img id="image-preview" class="image-preview" alt="Bildinhalt der ausgewählten Datei" hidden>
+              <div id="image-preview-scroll" class="preview-image-scroll" tabindex="0" aria-label="Bildvorschau, Strg und Mausrad zum Zoomen" hidden>
+                <img id="image-preview" class="image-preview" alt="Bildinhalt der ausgewählten Datei" hidden>
+              </div>
+              <div id="media-preview" class="media-preview" hidden>
+                <audio id="audio-preview" aria-label="Audio der Vorschau-Datei" controls preload="metadata" hidden></audio>
+                <div id="video-preview-scroll" class="preview-video-scroll" tabindex="0" aria-label="Videovorschau, Strg und Mausrad zum Zoomen" hidden>
+                  <video id="video-preview" aria-label="Video der Vorschau-Datei" controls playsinline preload="metadata" hidden></video>
+                </div>
+                <span id="media-preview-status" role="status"></span>
+                <button id="media-preview-open" type="button" class="file-action-button">Im Systemplayer öffnen</button>
+              </div>
               <pre id="text-preview" class="text-preview" aria-label="Textinhalt der ausgewählten Datei" tabindex="0" hidden></pre>
             </div>
             <div id="preview-height-splitter" role="separator" aria-label="Höhe der Bild- und Textvorschau" aria-orientation="horizontal" aria-controls="preview-media" tabindex="0" title="Ziehen oder Pfeiltasten; Enter setzt zurück"></div>

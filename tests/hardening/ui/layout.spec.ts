@@ -51,7 +51,7 @@ test("TXT export distinguishes literal backslashes from encoded controls", () =>
 
 async function installSearchAdapter(
   page: import("@playwright/test").Page,
-  options: { listenerFailure?: boolean; itemCount?: number; limitReached?: boolean; reportedResultCount?: number; kinds?: string[]; sizes?: number[]; modifiedTimes?: (number | null)[]; createdTimes?: (number | null)[]; ownerUids?: (number | null)[]; folders?: string[]; names?: string[]; extensions?: string[]; previewContent?: string; imageModes?: ("valid" | "broken" | "denied")[]; delayFirstImage?: boolean; actionDelayMs?: number; linuxTrash?: "success" | "unresolved" | "cancel" | "unsupported"; resources?: boolean; resize?: boolean; detachedWindow?: boolean } = {},
+  options: { listenerFailure?: boolean; itemCount?: number; limitReached?: boolean; reportedResultCount?: number; kinds?: string[]; sizes?: number[]; modifiedTimes?: (number | null)[]; createdTimes?: (number | null)[]; ownerUids?: (number | null)[]; folders?: string[]; names?: string[]; extensions?: string[]; previewContent?: string; imageModes?: ("valid" | "broken" | "denied")[]; delayFirstImage?: boolean; delayFirstMedia?: boolean; actionDelayMs?: number; linuxTrash?: "success" | "unresolved" | "cancel" | "unsupported"; resources?: boolean; resize?: boolean; detachedWindow?: boolean } = {},
 ) {
   await page.addInitScript((testOptions) => {
     const {
@@ -68,6 +68,7 @@ async function installSearchAdapter(
       previewContent = "Beispieltext",
       imageModes = [],
       delayFirstImage = false,
+      delayFirstMedia = false,
       limitReached = false,
       reportedResultCount = itemCount,
       actionDelayMs = 0,
@@ -86,6 +87,8 @@ async function installSearchAdapter(
       __previewRequests?: number;
       __imageRequests?: string[];
       __releaseImage?: () => void;
+      __releaseMedia?: () => void;
+      __mediaRequests?: string[];
       __lastFileActionRequest?: unknown;
       __cancelledAction?: string;
       __fileActionProgress?: (payload: { sessionId: string; completed: number; total: number; bytesCompleted: number; bytesTotal: number; bytesPerSecond: number; phase: string }) => void;
@@ -128,6 +131,35 @@ async function installSearchAdapter(
       } : {}),
       async pickDirectory() {
         return { path: "/test/Dokumente", pathKey: "test-root" };
+      },
+      async previewMedia(rootKey, pathKey) {
+        if (rootKey !== "test-root") throw new Error("Suchort nicht freigegeben");
+        (runtime.__mediaRequests ??= []).push(pathKey);
+        const index = Number(pathKey.split("-").pop());
+        if (delayFirstMedia && index === 0) {
+          await new Promise<void>((resolve) => { runtime.__releaseMedia = resolve; });
+        }
+        // Generated with FFmpeg: 16x16, 5 fps, 1 second, black VP8 WebM, no audio.
+        if (extensions[index] === "webm") {
+          return Uint8Array.from(atob("GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAJDEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEjTbuMU6uEHFO7a1OsggIt7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjEuNy4xMDNXQYxMYXZmNjEuNy4xMDNEiYhAj0AAAAAAABZUrmvIrgEAAAAAAAA/14EBc8WIIUOw5xFm/oycgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QL68IA4JCwgRC6gRCagQJVsIRVuYEBElTDZ/tzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYxLjcuMTAzc3PWY8CLY8WIIUOw5xFm/oxnyKFFo4dFTkNPREVSRIeUTGF2YzYxLjE5LjEwMSBsaWJ2cHhnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAxLjAwMDAwMDAwMAAfQ7Z1QITngQCjo4EAAIAQAgCdASoQABAAAEcIhYWIhYSIAgIADA1gAP7/q1CAo5WBAMgAsQEABRCsABgAGFgv9AAIAACjlYEBkACxAQAFEKwAGAAYWC/0AAgAAKOVgQJYALEBAAUQrAAYABhYL/QACAAAo5WBAyAAsQEABRCsABgAGFgv9AAIAAAcU7trkbuPs4EAt4r3gQHxggGj8IED"), ch => ch.charCodeAt(0)).buffer;
+        }
+        // 1 second of silence, 8 kHz, unsigned 8-bit PCM WAV.
+        const bytes = new Uint8Array(8044);
+        const view = new DataView(bytes.buffer);
+        bytes.set(new TextEncoder().encode("RIFF"), 0);
+        view.setUint32(4, bytes.length - 8, true);
+        bytes.set(new TextEncoder().encode("WAVEfmt "), 8);
+        view.setUint32(16, 16, true);
+        view.setUint16(20, 1, true);
+        view.setUint16(22, 1, true);
+        view.setUint32(24, 8000, true);
+        view.setUint32(28, 8000, true);
+        view.setUint16(32, 1, true);
+        view.setUint16(34, 8, true);
+        bytes.set(new TextEncoder().encode("data"), 36);
+        view.setUint32(40, 8000, true);
+        bytes.fill(128, 44);
+        return bytes.buffer;
       },
       async previewText() {
         runtime.__previewRequests = (runtime.__previewRequests ?? 0) + 1;
@@ -303,7 +335,7 @@ test("result selection keeps keyboard focus and exposes a concise selection summ
   const row = page.locator(".result-row").first();
   await expect(row).toBeVisible();
   await row.focus();
-  await row.click();
+  await row.press("Space");
 
   await expect(row).toBeFocused();
   await expect(row).toHaveAttribute("aria-pressed", "true");
@@ -321,7 +353,7 @@ for (const action of ["copy", "move", "zip"] as const) {
     await page.locator("#query-input").fill("rechnung");
     await page.locator("#search-button").click();
     await expect(page.locator("#status-title")).toHaveText("1 Datei gefunden");
-    await page.locator(".result-row").click();
+    await page.locator(".result-row .row-check").click();
     await expect(page.locator("#file-action-toolbar")).toBeVisible();
     await page.locator(`#action-${action}`).click();
     await expect(page.locator("#file-action-dialog")).toBeVisible();
@@ -354,7 +386,7 @@ test("in-progress file operation can be cancelled without closing the safety dia
   await page.locator("#query-input").fill("rechnung");
   await page.locator("#search-button").click();
   await expect(page.locator("#status-title")).toHaveText("1 Datei gefunden");
-  await page.locator(".result-row").click();
+  await page.locator(".result-row .row-check").click();
   await page.locator("#action-copy").click();
   await page.locator("#file-action-start").click();
   await expect(page.locator("#file-action-cancel")).toHaveText("■ Abbrechen");
@@ -922,8 +954,8 @@ for (const action of ["copy", "move"] as const) {
     await page.locator("#query-input").fill("pdf");
     await page.locator("#search-button").click();
     await expect(page.locator("#status-title")).toHaveText("2 Dateien gefunden");
-    await page.locator(".result-row").nth(0).click();
-    await page.locator(".result-row").nth(1).click();
+    await page.locator(".result-row").nth(0).locator(".row-check").click();
+    await page.locator(".result-row").nth(1).locator(".row-check").click();
     await expect(page.locator("#selection-summary")).toContainText("2 Dateien ausgewählt");
     await page.locator("#preview-" + action).click();
     await expect(page.locator("#file-action-summary")).toContainText("Nur Vorschau-Datei: b.pdf");
@@ -935,7 +967,7 @@ for (const action of ["copy", "move"] as const) {
     expect(request).toMatchObject({ action, rootPathKey: "test-root", pathKeys: ["invoice-key-1"], expectedIdentities: ["identity-1"] });
     await expect(page.locator("#file-action-start")).toBeDisabled();
     await page.locator("#file-action-cancel").click();
-    await expect(page.locator("#selection-summary")).toHaveText("1 Datei ausgewählt.");
+    await expect(page.locator("#selection-summary")).toHaveText(action === "copy" ? "2 Dateien ausgewählt." : "1 Datei ausgewählt.");
     await expect(page.locator(".result-row")).toHaveCount(action === "move" ? 1 : 2);
   });
 }
@@ -950,8 +982,8 @@ for (const outcome of ["success", "unresolved", "cancel", "unsupported"] as cons
     await page.locator("#query-input").fill("pdf");
     await page.locator("#search-button").click();
     await expect(page.locator("#status-title")).toHaveText("2 Dateien gefunden");
-    await page.locator(".result-row").nth(0).click();
-    await page.locator(".result-row").nth(1).click();
+    await page.locator(".result-row").nth(0).locator(".row-check").click();
+    await page.locator(".result-row").nth(1).locator(".row-check").click();
     await page.locator("#preview-trash").click();
     await expect(page.locator("#file-action-summary")).toContainText("Nur Vorschau-Datei: b.pdf");
     await expect(page.locator("#file-action-create-folder-label")).toBeHidden();
@@ -1334,4 +1366,117 @@ test("live statistics default off and rebuild current results only after opt-in"
   await expect(page.locator("#insights-panel")).toBeHidden();
   await expect(page.locator("#insights-legend li")).toHaveCount(0);
   await expect(page.locator(".result-row")).toHaveCount(6);
+});
+
+test("preview zoom is local, bounded and resets when a different file is shown", async ({ page }) => {
+  await installSearchAdapter(page, { itemCount: 2, names: ["a.txt", "b.txt"], extensions: ["txt", "txt"] });
+  await searchImageFixtures(page);
+  await page.locator(".result-row").nth(0).click();
+  const preview = page.locator("#text-preview");
+  await expect(preview).toBeVisible();
+  const before = await preview.evaluate(el => getComputedStyle(el).fontSize);
+  await preview.dispatchEvent("wheel", { ctrlKey: true, deltaY: -120, bubbles: true, cancelable: true });
+  await expect.poll(() => preview.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThan(parseFloat(before));
+  await page.locator(".result-row").nth(1).click();
+  await expect.poll(() => preview.evaluate(el => getComputedStyle(el).fontSize)).toBe(before);
+});
+
+test("local audio is loaded without autoplay and cleared on another file", async ({ page }) => {
+  await installSearchAdapter(page, { itemCount: 2, names: ["a.wav", "b.pdf"], kinds: ["audio", "document"], extensions: ["wav", "pdf"] });
+  await searchImageFixtures(page);
+  await page.locator(".result-row").nth(0).click();
+  const audio = page.locator("#audio-preview");
+  await expect(audio).toBeVisible();
+  await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.readyState)).toBeGreaterThan(0);
+  expect(await audio.evaluate((el: HTMLAudioElement) => el.paused)).toBe(true);
+  await audio.evaluate((el: HTMLAudioElement) => el.play());
+  await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.currentTime)).toBeGreaterThan(0);
+  await page.locator(".result-row").nth(1).click();
+  expect(await audio.evaluate((el: HTMLAudioElement) => el.paused)).toBe(true);
+  await expect(audio).toBeHidden();
+  await expect(audio).not.toHaveAttribute("src", /.+/);
+});
+
+test("oversized video offers the system player instead of loading a buffer", async ({ page }) => {
+  await installSearchAdapter(page, { itemCount: 1, names: ["a.mp4"], extensions: ["mp4"], sizes: [17 * 1024 * 1024] });
+  await searchImageFixtures(page);
+  await page.locator(".result-row").click();
+  await expect(page.locator("#media-preview-status")).toContainText("16 MiB");
+  await expect(page.locator("#video-preview")).toBeHidden();
+  await expect(page.locator("#media-preview-open")).toBeVisible();
+});
+
+for (const action of ["copy", "move", "trash"] as const) {
+  test("preview " + action + " targets unchecked C; batch action targets checked A and B", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await installSearchAdapter(page, { itemCount: 3, names: ["a.pdf", "b.pdf", "c.pdf"], linuxTrash: "success" });
+    await searchImageFixtures(page);
+    const rows = page.locator(".result-row");
+    await rows.nth(0).locator(".row-check").click();
+    await rows.nth(1).locator(".row-check").click();
+    await rows.nth(2).locator(".file-name").click();
+    await expect(rows.nth(2)).toHaveAttribute("aria-pressed", "false");
+    await expect(rows.nth(2)).toHaveAttribute("aria-current", "true");
+    await expect(page.locator("#preview-name")).toHaveText("c.pdf");
+    await expect(page.locator("#selection-summary")).toHaveText("2 Dateien ausgewählt.");
+    await page.locator("#preview-" + action).click();
+    await expect(page.locator("#file-action-summary")).toContainText("Nur Vorschau-Datei: c.pdf");
+    await page.locator("#file-action-start").click();
+    await expect(page.locator("#file-action-start")).toBeDisabled();
+    const request = () => page.evaluate(() => (window as typeof window & {
+      __lastFileActionRequest?: Record<string, unknown>;
+    }).__lastFileActionRequest);
+    await expect.poll(request).toMatchObject({ action, pathKeys: ["invoice-key-2"] });
+    await expect(page.locator("#file-action-feedback")).toContainText(action === "trash" ? "Datei im Systempapierkorb" : "erfolgreich geprüft und gespeichert");
+    await page.locator("#file-action-cancel").click();
+    await expect(page.locator("#selection-summary")).toHaveText("2 Dateien ausgewählt.");
+    await page.locator("#action-copy").click();
+    await page.locator("#file-action-start").click();
+    await expect.poll(request).toMatchObject({ action: "copy", pathKeys: ["invoice-key-0", "invoice-key-1"] });
+    await expect(page.locator("#file-action-feedback")).toContainText("erfolgreich geprüft und gespeichert");
+  });
+}
+
+test("real WebM video decodes, plays, zooms and releases its source on selection change", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installSearchAdapter(page, { itemCount: 2, names: ["a.webm", "b.pdf"], kinds: ["text", "document"], extensions: ["webm", "pdf"] });
+  await searchImageFixtures(page);
+  await page.locator(".result-row").nth(0).locator(".file-name").click();
+  const video = page.locator("#video-preview");
+  await expect(video).toBeVisible();
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.videoWidth)).toBe(16);
+  expect(await video.evaluate((el: HTMLVideoElement) => el.paused)).toBe(true);
+  await video.evaluate((el: HTMLVideoElement) => el.play());
+  await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.currentTime)).toBeGreaterThan(0);
+  const viewport = page.locator("#video-preview-scroll");
+  await viewport.dispatchEvent("wheel", { ctrlKey: true, deltaY: -120, bubbles: true, cancelable: true });
+  await expect.poll(() => video.evaluate(el => (el as HTMLElement).style.width)).toBe("110%");
+  const previous = await video.getAttribute("src");
+  expect(previous).toMatch(/^blob:/);
+  await page.locator(".result-row").nth(1).locator(".file-name").click();
+  await expect(video).toBeHidden();
+  await expect(video).not.toHaveAttribute("src", /.+/);
+  expect(await video.evaluate((el: HTMLVideoElement) => el.paused)).toBe(true);
+  expect(await page.evaluate(async url => {
+    try { await fetch(url!); return false; } catch { return true; }
+  }, previous)).toBe(true);
+});
+
+test("late media response cannot replace the currently selected file", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installSearchAdapter(page, { itemCount: 3, names: ["a.wav", "b.webm", "c.pdf"], extensions: ["wav", "webm", "pdf"], delayFirstMedia: true });
+  await searchImageFixtures(page);
+  const rows = page.locator(".result-row");
+  await rows.nth(0).locator(".file-name").click();
+  await expect.poll(() => page.evaluate(() => (window as typeof window & { __mediaRequests?: string[] }).__mediaRequests)).toEqual(["invoice-key-0"]);
+  await rows.nth(1).locator(".file-name").click();
+  await rows.nth(2).locator(".file-name").click();
+  await page.evaluate(() => (window as typeof window & { __releaseMedia?: () => void }).__releaseMedia?.());
+  await expect(page.locator("#preview-name")).toHaveText("c.pdf");
+  await expect(page.locator("#media-preview")).toBeHidden();
+  await expect(page.locator("#audio-preview")).not.toHaveAttribute("src", /.+/);
+  await expect(page.locator("#video-preview")).not.toHaveAttribute("src", /.+/);
+  await rows.nth(1).locator(".file-name").click();
+  await expect.poll(() => page.locator("#video-preview").evaluate((el: HTMLVideoElement) => el.videoWidth)).toBe(16);
+  await expect.poll(() => page.evaluate(() => (window as typeof window & { __mediaRequests?: string[] }).__mediaRequests)).toEqual(["invoice-key-0", "invoice-key-1"]);
 });
