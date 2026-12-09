@@ -88,6 +88,69 @@ mod tests {
     use std::cell::Cell;
 
     #[test]
+    fn native_trash_and_journal_roundtrip() {
+        use crate::{trash_journal::TrashJournal, trash_lookup};
+        use std::{env, path::PathBuf, process::Command};
+
+        const FIXTURE: &str = "DATEIFINDER_NATIVE_TRASH_FIXTURE";
+        const TEST_NAME: &str = "system_trash::tests::native_trash_and_journal_roundtrip";
+        let Some(fixture) = env::var_os(FIXTURE) else {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().canonicalize().unwrap();
+            let result = Command::new("timeout")
+                .args(["--kill-after=5s", "120s"])
+                .arg(env::current_exe().unwrap())
+                .args(["--exact", TEST_NAME])
+                .env(FIXTURE, &root)
+                .env("XDG_DATA_HOME", root.join("data"))
+                .env("GIO_USE_VFS", "local")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&result.stdout);
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            assert!(
+                result.status.success() && stdout.contains("1 passed"),
+                "{stdout}\n{stderr}"
+            );
+            return;
+        };
+
+        let fixture = PathBuf::from(fixture);
+        let data = fixture.join("data");
+        let root = fixture.join("source");
+        let app_data = fixture.join("app-data");
+        assert_eq!(gio::glib::user_data_dir(), data);
+        fs::create_dir(&data).unwrap();
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&app_data).unwrap();
+        let trash = data.join("Trash");
+        let file = root.join("datei.txt");
+        let cancelled = AtomicBool::new(false);
+        fs::write(&file, b"other trash entry").unwrap();
+        let identity = source_identity(&fs::metadata(&file).unwrap()).unwrap();
+        trash_one(&root, &file, &identity, &cancelled).unwrap();
+
+        fs::write(&file, b"verified contents").unwrap();
+        let identity = source_identity(&fs::metadata(&file).unwrap()).unwrap();
+        let held = trash_lookup::hold_source(&file, &identity).unwrap();
+        let session = "native-trash-roundtrip";
+        let journal = TrashJournal::prepare(&app_data, session, &root, &file, &identity).unwrap();
+        trash_one(&root, &file, &identity, &cancelled).unwrap();
+        let candidate = trash_lookup::locate(&trash, &file, &held).unwrap();
+        let trashed_file = candidate.path.clone();
+        journal.finish(true, Some(candidate)).unwrap();
+
+        fs::write(&file, b"keep existing destination").unwrap();
+        assert!(TrashJournal::recover(&app_data, session, &root, &trash, &cancelled).is_err());
+        assert_eq!(fs::read(&file).unwrap(), b"keep existing destination");
+        fs::remove_file(&file).unwrap();
+        TrashJournal::recover(&app_data, session, &root, &trash, &cancelled).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"verified contents");
+        assert_eq!(fs::read(&trashed_file).unwrap(), b"verified contents");
+        assert_eq!(fs::read_dir(trash.join("files")).unwrap().count(), 2);
+    }
+
+    #[test]
     fn native_failure_and_cancel_do_not_delete_source() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
