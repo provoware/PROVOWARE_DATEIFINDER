@@ -114,3 +114,41 @@ export function parseSessionChartFilter(value: unknown): SessionChartFilter | nu
   return typeof session === "string" && session.length > 0 && session.length <= 100 && parsed
     ? { session, filter: parsed } : null;
 }
+
+/** Only bounded display labels leave the main window, never internal folder keys. */
+export interface DetachedFolderSummary {
+  groups: { label: string; count: number }[];
+  otherCount: number;
+  unknownCount: number;
+}
+
+export function projectFolderSummary(rows: readonly FolderRow[]): DetachedFolderSummary | null {
+  const result = groupResultFolders(rows);
+  if (!result) return null;
+  const summary: DetachedFolderSummary = {
+    groups: result.groups.map(group => ({ label: Array.from(group.label).slice(0, 256).join(""), count: group.count })),
+    otherCount: result.otherCount,
+    unknownCount: result.unknownCount,
+  };
+  return validFolderSummary(summary, rows.length) ? summary : null;
+}
+
+export function validFolderSummary(value: unknown, total: number): value is DetachedFolderSummary {
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length !== 3
+    || !Number.isSafeInteger(total) || total < 0 || total > RESULT_WINDOW_MAX_RESULTS) return false;
+  const summary = value as DetachedFolderSummary;
+  const count = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0 && n <= total;
+  if (!Array.isArray(summary.groups) || summary.groups.length > MAX_FOLDER_GROUPS
+    || !count(summary.otherCount) || !count(summary.unknownCount)
+    || (summary.otherCount > 0 && summary.groups.length !== MAX_FOLDER_GROUPS)) return false;
+  let previous = total;
+  let sum = summary.otherCount + summary.unknownCount;
+  for (const group of summary.groups) {
+    if (!group || typeof group !== "object" || Object.keys(group).length !== 2
+      || typeof group.label !== "string" || !group.label || Array.from(group.label).length > 256
+      || !count(group.count) || group.count === 0 || group.count > previous) return false;
+    previous = group.count;
+    sum += group.count;
+  }
+  return sum === total;
+}

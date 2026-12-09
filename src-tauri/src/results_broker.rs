@@ -68,6 +68,7 @@ fn valid_page(page: &Value) -> bool {
         "summary",
         "filtered",
         "sourceTotal",
+        "folders",
     ];
     let row_keys = [
         "index",
@@ -120,6 +121,10 @@ fn valid_page(page: &Value) -> bool {
             .is_some_and(|v| v.is_null() || v.is_boolean())
         && object.get("actions").is_some_and(valid_actions)
         && valid_filter_projection(object)
+        && object.get("folders").is_some_and(|folders| {
+            folders.is_null()
+                || valid_folders(folders, object.get("sourceTotal").and_then(Value::as_u64))
+        })
         && object.get("summary").is_some_and(|summary| {
             summary.is_null()
                 || valid_summary(summary, object.get("sourceTotal").and_then(Value::as_u64))
@@ -157,6 +162,52 @@ fn valid_filter_projection(object: &serde_json::Map<String, Value>) -> bool {
                 .iter()
                 .all(|key| actions.get(*key).and_then(Value::as_bool) == Some(false))
         })
+}
+
+fn valid_folders(value: &Value, total: Option<u64>) -> bool {
+    let (Some(folders), Some(total)) = (value.as_object(), total) else {
+        return false;
+    };
+    let (Some(groups), Some(other), Some(unknown)) = (
+        folders.get("groups").and_then(Value::as_array),
+        folders.get("otherCount").and_then(Value::as_u64),
+        folders.get("unknownCount").and_then(Value::as_u64),
+    ) else {
+        return false;
+    };
+    if folders.len() != 3
+        || total > 20_000
+        || groups.len() > 12
+        || other > total
+        || unknown > total
+        || (other > 0 && groups.len() != 12)
+    {
+        return false;
+    }
+    let mut previous = total;
+    let mut sum = other + unknown;
+    for group in groups {
+        let Some(group) = group.as_object() else {
+            return false;
+        };
+        let (Some(label), Some(count)) = (
+            group.get("label").and_then(Value::as_str),
+            group.get("count").and_then(Value::as_u64),
+        ) else {
+            return false;
+        };
+        if group.len() != 2
+            || label.is_empty()
+            || label.chars().take(257).count() > 256
+            || count == 0
+            || count > previous
+        {
+            return false;
+        }
+        previous = count;
+        sum += count;
+    }
+    sum == total
 }
 
 fn valid_summary(value: &Value, total: Option<u64>) -> bool {
@@ -264,7 +315,7 @@ mod tests {
     fn page() -> Value {
         json!({"status":"ok","session":"test","revision":0,"offset":0,"total":0,
             "nextOffset":null,"searching":false,"limitReached":false,"rows":[],"theme":"cyan","selectionApplied":null,"actionApplied":null,
-            "actions":{"selectedCount":0,"copy":false,"move":false,"zip":false,"trash":false},"summary":null,"filtered":false,"sourceTotal":0})
+            "actions":{"selectedCount":0,"copy":false,"move":false,"zip":false,"trash":false},"summary":null,"filtered":false,"sourceTotal":0,"folders":null})
     }
 
     #[test]
@@ -285,6 +336,19 @@ mod tests {
         invalid = valid;
         invalid["path"] = json!("/private");
         assert!(!valid_summary(&invalid, Some(3)));
+    }
+
+    #[test]
+    fn folders_reject_private_fields_and_bad_counts() {
+        let valid = json!({"groups":[{"label":"A","count":2}],"otherCount":0,"unknownCount":1});
+        assert!(valid_folders(&valid, Some(3)));
+        assert!(!valid_folders(&valid, Some(4)));
+        let mut invalid = valid.clone();
+        invalid["groups"][0]["folderKey"] = json!("private");
+        assert!(!valid_folders(&invalid, Some(3)));
+        invalid = valid;
+        invalid["groups"][0]["label"] = json!("a".repeat(257));
+        assert!(!valid_folders(&invalid, Some(3)));
     }
 
     #[test]

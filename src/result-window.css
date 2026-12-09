@@ -4,7 +4,7 @@
   min-height: calc(100vh - 16px);
   height: calc(100vh - 16px);
   display: grid;
-  grid-template-rows: auto auto auto auto auto minmax(100px, 1fr) auto;
+  grid-template-rows: auto auto auto auto auto auto minmax(100px, 1fr) auto;
   background: var(--window-bg);
   overflow: hidden;
 }
@@ -37,3 +37,10 @@
 .detached-summary button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .detached-filter-segment { cursor: pointer; }
+
+.detached-folders { padding: 4px 12px; min-width: 0; max-height: 120px; overflow: auto; }
+.detached-folders summary { cursor: pointer; }
+.detached-folders p { margin: 4px 0; color: var(--text-secondary); }
+#detached-folder-list { list-style: none; padding: 0; margin: 4px 0; }
+#detached-folder-list li { display: flex; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; border-bottom: 1px solid var(--line); padding: 4px 0; }
+#detached-folder-list strong { flex-shrink: 0; }

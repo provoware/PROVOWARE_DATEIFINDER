@@ -8,7 +8,7 @@ test("detached results page displays bounded read-only rows and navigation", asy
       return { status: "ok", session: "test", revision: 1, offset, total,
         nextOffset: end < total ? end : null, searching: false, limitReached: true, theme: "purple", selectionApplied: null, actionApplied: null,
         actions: { selectedCount: 1, copy: true, move: true, zip: true, trash: false },
-        filtered: false, sourceTotal: total,
+        filtered: false, sourceTotal: total, folders: { groups: [{ label: "/fixture/<img src=x>", count: 100 }, { label: "B", count: 20 }], otherCount: 0, unknownCount: 10 },
         summary: { image: 0, document: 0, audio: 0, other: 130, totalBytes: 133120, years: [], olderYears: 0, undated: 130, sizes: [0,130,0,0,0,0,0] },
         rows: Array.from({ length: end - offset }, (_, i) => ({
           index: offset + i, name: "Datei " + (offset + i), path: "/fixture/<img src=x>",
@@ -23,6 +23,11 @@ test("detached results page displays bounded read-only rows and navigation", asy
   await expect(page.locator("body")).toHaveAttribute("data-theme", "purple");
   await expect(page.getByRole("status")).toContainText("Liste unvollständig");
   await expect(page.locator("#detached-rows img")).toHaveCount(0);
+  await page.getByText("Ordnergruppen", { exact: true }).click();
+  await expect(page.locator("#detached-folder-list li")).toHaveCount(3);
+  await expect(page.locator("#detached-folder-list")).toContainText("Unbekannter Ordner: 10");
+  await expect(page.locator("#detached-folder-list img")).toHaveCount(0);
+  await page.getByText("Ordnergruppen", { exact: true }).click();
   await page.getByText("Trefferstatistik", { exact: true }).click();
   await expect(page.locator("#detached-summary-text")).toContainText("Begrenzt: 130");
   await expect(page.locator("#detached-summary-legend")).toHaveText("Sonstige: 130");
@@ -56,7 +61,7 @@ test("detached selection is versioned, acknowledged, and rejects stale coordinat
       }
       return { status: "ok", session: "test", revision, offset: 0, total: 1, nextOffset: null,
         searching: false, limitReached: false, theme: "cyan", selectionApplied, actionApplied: null,
-        actions: { selectedCount: selected ? 1 : 0, copy: selected, move: selected, zip: selected, trash: selected }, summary: null, filtered: false, sourceTotal: 1,
+        actions: { selectedCount: selected ? 1 : 0, copy: selected, move: selected, zip: selected, trash: selected }, summary: null, filtered: false, sourceTotal: 1, folders: null,
         rows: [{ index: 0, name: "Datei", path: "/fixture/datei", nameTruncated: false,
           pathTruncated: false, kind: "text", sizeBytes: 1, modifiedAt: null, selected, previewed: selected }] };
     }, __advanceResultsRevision__: () => { revision++; } });
@@ -82,7 +87,7 @@ test("detached action sends only a versioned dialog intent", async ({ page }) =>
       return { status: "ok", session: "test", revision: 3, offset: 0, total: 1, nextOffset: null,
         searching: false, limitReached: false, theme: "cyan", selectionApplied: null,
         actionApplied: action ? true : null,
-        actions: { selectedCount: 1, copy: !action, move: !action, zip: !action, trash: false }, summary: null, filtered: false, sourceTotal: 1,
+        actions: { selectedCount: 1, copy: !action, move: !action, zip: !action, trash: false }, summary: null, filtered: false, sourceTotal: 1, folders: null,
         rows: [{ index: 0, name: "Datei", path: "/fixture/datei", nameTruncated: false,
           pathTruncated: false, kind: "text", sizeBytes: 1, modifiedAt: null, selected: true, previewed: true }] };
     } });
@@ -129,7 +134,7 @@ test("chart filter requests whole-result projection and blocks actions until res
       Object.assign(window, { __lastChartFilter__: filter ?? null });
       const filtered = !!filter;
       return { status: "ok", session: filtered ? "filter:test" : "test", revision: 1,
-        offset: 0, total: filtered ? 1 : 2, sourceTotal: 2, filtered, nextOffset: null,
+        offset: 0, total: filtered ? 1 : 2, sourceTotal: 2, filtered, nextOffset: null, folders: null,
         searching: false, limitReached: false, theme: "cyan", selectionApplied: null, actionApplied: null,
         actions: { selectedCount: 1, copy: !filtered, move: !filtered, zip: !filtered, trash: false },
         summary: { image: 1, document: 0, audio: 0, other: 1, totalBytes: 2, years: [], olderYears: 0, undated: 2, sizes: [0,2,0,0,0,0,0] },
