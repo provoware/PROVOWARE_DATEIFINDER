@@ -1,0 +1,85 @@
+import { modifiedYear, sizeGroup, type InsightFile } from "./findings-insights";
+import { RESULT_WINDOW_MAX_RESULTS } from "./result-window-page";
+
+const TYPES = ["image", "document", "audio", "other"] as const;
+const SIZES = ["empty", "small", "medium", "large", "huge", "giant", "unknown"] as const;
+type TypeKey = typeof TYPES[number];
+type SizeKey = typeof SIZES[number];
+
+export type ChartFilter =
+  | { mode: "type"; key: TypeKey }
+  | { mode: "size"; key: SizeKey }
+  | { mode: "year"; key: "unknown" }
+  | { mode: "year" | "older"; key: number };
+
+/** No arbitrary text, paths or file identifiers are accepted by chart filters. */
+export function parseChartFilter(value: unknown): ChartFilter | null {
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length !== 2) return null;
+  const { mode, key } = value as { mode?: unknown; key?: unknown };
+  if (mode === "type" && TYPES.some(t => t === key)) return { mode, key: key as TypeKey };
+  if (mode === "size" && SIZES.some(s => s === key)) return { mode, key: key as SizeKey };
+  if (mode === "year" && key === "unknown") return { mode, key };
+  if ((mode === "year" || mode === "older") && typeof key === "number" && Number.isSafeInteger(key) && Math.abs(key) <= 300_000) return { mode, key };
+  return null;
+}
+
+/** Classification exactly matches the existing aggregate; older uses a fixed cutoff. */
+export function matchesChartFilter(row: InsightFile, filter: ChartFilter): boolean {
+  if (filter.mode === "type") {
+    const kind = row.kind === "image" || row.kind === "document" || row.kind === "audio" ? row.kind : "other";
+    return kind === filter.key;
+  }
+  if (filter.mode === "size") return sizeGroup(row.sizeBytes) === filter.key;
+  const year = modifiedYear(row.modifiedAt);
+  if (filter.mode === "older") return year !== "unknown" && Number(year) < filter.key;
+  return filter.key === "unknown" ? year === "unknown" : year !== "unknown" && Number(year) === filter.key;
+}
+
+/** Read-only projection, same original row references and order; never action coordinates. */
+export function filterChartRows<T extends InsightFile>(rows: readonly T[], request: unknown): T[] | null {
+  const filter = parseChartFilter(request);
+  if (!filter || rows.length > RESULT_WINDOW_MAX_RESULTS) return null;
+  return rows.filter(row => matchesChartFilter(row, filter));
+}
+
+export interface FolderRow {
+  folderKey?: string;
+  folderPath?: string;
+}
+
+export interface FolderGroup {
+  /** Internal only. Must not be serialized to the detached window. */
+  folderKey: string;
+  label: string;
+  count: number;
+}
+
+export interface FolderGroups {
+  groups: FolderGroup[];
+  otherCount: number;
+  unknownCount: number;
+}
+
+export const MAX_FOLDER_GROUPS = 12;
+
+/** Exact parent-folder identity, never grouping by possibly lossy display paths. */
+export function groupResultFolders(rows: readonly FolderRow[]): FolderGroups | null {
+  if (rows.length > RESULT_WINDOW_MAX_RESULTS) return null;
+  const groups = new Map<string, FolderGroup>();
+  let unknownCount = 0;
+  for (const row of rows) {
+    if (!row.folderKey) {
+      unknownCount++;
+      continue;
+    }
+    const group = groups.get(row.folderKey);
+    if (group) group.count++;
+    else groups.set(row.folderKey, { folderKey: row.folderKey, label: row.folderPath || "Ordnername unbekannt", count: 1 });
+  }
+  const ranked = [...groups.values()].sort((a, b) => b.count - a.count || (a.folderKey < b.folderKey ? -1 : a.folderKey > b.folderKey ? 1 : 0));
+  return {
+    groups: ranked.slice(0, MAX_FOLDER_GROUPS),
+    otherCount: ranked.slice(MAX_FOLDER_GROUPS).reduce((sum, group) => sum + group.count, 0),
+    unknownCount,
+  };
+}

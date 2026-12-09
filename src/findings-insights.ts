@@ -50,7 +50,7 @@ function increment(map: Map<string, number>, key: string): void {
   map.set(key, (map.get(key) ?? 0) + 1);
 }
 
-function sizeGroup(bytes: number): string {
+export function sizeGroup(bytes: number): string {
   if (!Number.isSafeInteger(bytes) || bytes < 0) return "unknown";
   if (bytes === 0) return "empty";
   if (bytes < MIB) return "small";
@@ -60,7 +60,7 @@ function sizeGroup(bytes: number): string {
   return "giant";
 }
 
-function modifiedYear(epochMs: number | null): string {
+export function modifiedYear(epochMs: number | null): string {
   if (epochMs === null || !Number.isFinite(epochMs)) return "unknown";
   const year = new Date(epochMs).getFullYear();
   return Number.isFinite(year) ? String(year) : "unknown";
