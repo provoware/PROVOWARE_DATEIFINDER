@@ -89,6 +89,8 @@ Lokale Dateinamen schnell durchsuchen – **Tauri 2 + Vanilla TypeScript + HTML/
 - ✅ adaptives Großbildschirm-Layout mit breiterer Navigation, lesbareren Bedienelementen und informativeren Leerzuständen
 - ✅ Datei-Details mit großem Dateitypsymbol statt einer irreführenden statischen Vorschaugrafik auf breiten Bildschirmen
 
+Die Rust-Caches in Quality und Autonomous Hardening verwenden denselben festgeschriebenen Stand von `actions/cache`. Bei einem Versionsupdate muss der Quellvertrag in `tests/hardening/source-contracts.mjs` denselben Commit prüfen.
+
 ## Schnellstart
 
 Voraussetzungen: Node.js >= 20.19, Rust >= 1.90 und die Tauri-Systempakete für das jeweilige Betriebssystem.
