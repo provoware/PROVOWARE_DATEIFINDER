@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { addFindingsBatch, createFindingsStats, detachedFindingsSummary } from "../../../src/findings-insights";
-import { filterChartRows, groupResultFolders, parseChartFilter, MAX_FOLDER_GROUPS } from "../../../src/result-insight-filter";
+import { filterChartRows, groupResultFolders, parseChartFilter, projectFolderSummary, validFolderSummary, MAX_FOLDER_GROUPS } from "../../../src/result-insight-filter";
 
 test("chart filtering matches aggregate boundaries and preserves original row order", () => {
   const rows = [
@@ -41,4 +41,14 @@ test("folder groups use exact keys, deterministic ties and bounded remainder", (
   const many = Array.from({ length: 20_000 }, () => ({ folderKey: "one", folderPath: "test" }));
   expect(groupResultFolders(many)?.groups[0]?.count).toBe(20_000);
   expect(groupResultFolders([...many, {}])).toBeNull();
+});
+
+
+test("folder projection preserves counts and omits internal identifiers", () => {
+  const summary = projectFolderSummary([{ folderKey: "private-a", folderPath: "same" }, { folderKey: "private-b", folderPath: "same" }, {}]);
+  expect(summary).toEqual({ groups: [{ label: "same", count: 1 }, { label: "same", count: 1 }], otherCount: 0, unknownCount: 1 });
+  expect(JSON.stringify(summary)).not.toContain("private");
+  expect(validFolderSummary({ ...summary, groups: [{ label: "same", count: 2, folderKey: "private" }] }, 3)).toBe(false);
+  expect(validFolderSummary(summary, 4)).toBe(false);
+  expect(projectFolderSummary([{ folderKey: "a", folderPath: "😀".repeat(300) }])?.groups[0]?.label).toBe("😀".repeat(256));
 });

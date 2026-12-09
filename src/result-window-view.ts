@@ -3,14 +3,14 @@ import { formatResultRowDate } from "./date-format";
 import { RESULT_WINDOW_PAGE_SIZE, RESULT_WINDOW_MAX_RESULTS, type ResultWindowPage } from "./result-window-page";
 
 import { detachedSummaryGroups, validDetachedFindingsSummary, type DetachedFindingsSummary, type InsightMode } from "./findings-insights";
-import { chartFilterAt, type SessionChartFilter } from "./result-insight-filter";
+import { chartFilterAt, validFolderSummary, type DetachedFolderSummary, type SessionChartFilter } from "./result-insight-filter";
 import type { ResultWindowSelection } from "./result-window-selection";
 import type { DetachedAction, DetachedActionIntent, DetachedActionAvailability } from "./result-window-action";
 
 type Page = Extract<ResultWindowPage, { status: "ok" }> & {
   theme: "cyan" | "purple" | "green" | "orange"; selectionApplied: boolean | null;
   actionApplied: boolean | null; actions: DetachedActionAvailability; summary: DetachedFindingsSummary | null;
-  filtered: boolean; sourceTotal: number;
+  filtered: boolean; sourceTotal: number; folders: DetachedFolderSummary | null;
 };
 type Request = (offset: number, selection?: ResultWindowSelection, action?: DetachedActionIntent, chartFilter?: SessionChartFilter) => Promise<unknown>;
 declare global {
@@ -40,6 +40,9 @@ const summaryLegend = byId("detached-summary-legend");
 const summaryMode = byId<HTMLSelectElement>("detached-summary-mode");
 const clearFilter = byId<HTMLButtonElement>("detached-filter-clear");
 const filterStatus = byId("detached-filter-status");
+const folderPanel = byId<HTMLDetailsElement>("detached-folders");
+const folderText = byId("detached-folder-text");
+const folderList = byId("detached-folder-list");
 function validPage(value: unknown): value is Page {
   if (!value || typeof value !== "object") return false;
   const p = value as Page;
@@ -57,6 +60,7 @@ function validPage(value: unknown): value is Page {
     || (p.filtered && (!p.session.startsWith("filter:") || p.selectionApplied !== null || p.actionApplied !== null))
     || (!p.filtered && p.session.startsWith("filter:"))
     || (p.summary !== null && !validDetachedFindingsSummary(p.summary, p.sourceTotal))
+    || (p.folders !== null && !validFolderSummary(p.folders, p.sourceTotal))
     || !p.actions || !integer(p.actions.selectedCount, RESULT_WINDOW_MAX_RESULTS)
     || actionKinds.some(kind => typeof p.actions[kind] !== "boolean" || (p.filtered && p.actions[kind]))
     || !["cyan", "purple", "green", "orange"].includes(p.theme)) return false;
@@ -97,6 +101,29 @@ function controls(): void {
   clearFilter.disabled = busy || !activeFilter;
   for (const button of summaryLegend.querySelectorAll<HTMLButtonElement>("button")) button.disabled = busy || !current;
   filterStatus.textContent = activeFilter ? `Filter: ${activeLabel} · Nur Ansicht; Dateiaktionen nach Zurücksetzen.` : "Kein Diagrammfilter";
+}
+function renderFolders(page: Page | null): void {
+  folderList.replaceChildren();
+  if (!page?.folders) { folderText.textContent = "Ordnerstatistik nicht verfügbar"; return; }
+  const { groups, otherCount, unknownCount } = page.folders;
+  folderText.textContent = `${number.format(page.sourceTotal)} Treffer · direkte Elternordner · Gesamtansicht`;
+  if (!folderPanel.open) return;
+  for (const group of groups) {
+    const item = document.createElement("li");
+    const label = document.createElement("span");
+    label.textContent = group.label;
+    label.title = group.label;
+    const count = document.createElement("strong");
+    count.textContent = number.format(group.count);
+    item.append(label, count);
+    folderList.append(item);
+  }
+  for (const [label, count] of [["Weitere Ordner", otherCount], ["Unbekannter Ordner", unknownCount]] as const) {
+    if (!count) continue;
+    const item = document.createElement("li");
+    item.textContent = `${label}: ${number.format(count)}`;
+    folderList.append(item);
+  }
 }
 function renderSummary(page: Page | null): void {
   summaryChart.replaceChildren();
@@ -142,6 +169,7 @@ function renderSummary(page: Page | null): void {
   }
   summaryChart.setAttribute("aria-label", groups.map(g => `${g.label}: ${number.format(g.count)}`).join(", "));
 }
+folderPanel.addEventListener("toggle", () => renderFolders(current));
 summaryMode.addEventListener("change", () => { renderSummary(current); controls(); });
 clearFilter.addEventListener("click", () => {
   if (busy || stopped || document.hidden || !activeFilter) return;
@@ -154,6 +182,7 @@ function render(page: Page): void {
   current = page;
   if (!page.filtered) { activeFilter = undefined; activeLabel = ""; }
   renderSummary(page);
+  renderFolders(page);
   document.body.dataset.theme = page.theme;
   ui.count.textContent = number.format(page.total) + (page.filtered ? " von " + number.format(page.sourceTotal) : "") + " Treffer";
   selectedCount.textContent = number.format(page.actions.selectedCount) + " ausgewählt";
@@ -218,6 +247,7 @@ async function refresh(offset: number, selection?: ResultWindowSelection, action
     activeFilter = undefined;
     activeLabel = "";
     renderSummary(null);
+    renderFolders(null);
     ui.rows.replaceChildren();
     ui.count.textContent = "–";
     selectedCount.textContent = "– ausgewählt";

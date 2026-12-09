@@ -17,7 +17,7 @@ import { installWindowResize, type ResizeDirection } from "./window-resize";
 import { installPreviewSplitter } from "./preview-splitter";
 import { createResultWindowState } from "./result-window-state";
 import { readResultWindowPage } from "./result-window-page";
-import { filterChartRows, parseSessionChartFilter } from "./result-insight-filter";
+import { filterChartRows, parseSessionChartFilter, projectFolderSummary, type DetachedFolderSummary } from "./result-insight-filter";
 import { resolveResultWindowSelection } from "./result-window-selection";
 import { detachedActionAvailability, resolveDetachedAction, type DetachedActionContext } from "./result-window-action";
 
@@ -426,6 +426,7 @@ let resultRenderScheduled = false;
 let virtualRenderScheduled = false;
 let progressTimer: number | null = null;
 let findingsStats = createFindingsStats();
+let folderSummaryCache: { session: string; revision: number; summary: DetachedFolderSummary | null } | null = null;
 let insightsMode: InsightMode = "type";
 let insightsOpen = false;
 let searchPresets: SearchPreset[] = [];
@@ -1560,6 +1561,9 @@ async function initialize(): Promise<void> {
           }
         }
         const description = resultWindowState.describe();
+        if (!folderSummaryCache || folderSummaryCache.session !== description.session || folderSummaryCache.revision !== description.revision) {
+          folderSummaryCache = { session: description.session, revision: description.revision, summary: projectFolderSummary(state.results) };
+        }
         const filteredRows = filter?.session === description.session ? filterChartRows(state.results, filter.filter) : null;
         const filtered = filteredRows !== null;
         const total = filteredRows?.length ?? description.total;
@@ -1569,7 +1573,7 @@ async function initialize(): Promise<void> {
           selectedIds: state.selectedIds, previewId: state.previewId }, { session: filteredSession, revision: description.revision, offset })
           : resultWindowState.readPage({ ...description, offset });
         if (page.status === "ok") {
-          void invoke("respond_results_page", { requestId: payload.requestId, page: { ...page, theme: state.theme, selectionApplied, actionApplied, actions: filtered ? { selectedCount: state.selectedIds.size, copy: false, move: false, zip: false, trash: false } : detachedActionAvailability(detachedActionContext()), summary: detachedFindingsSummary(findingsStats, description.total), filtered, sourceTotal: description.total } })
+          void invoke("respond_results_page", { requestId: payload.requestId, page: { ...page, theme: state.theme, selectionApplied, actionApplied, actions: filtered ? { selectedCount: state.selectedIds.size, copy: false, move: false, zip: false, trash: false } : detachedActionAvailability(detachedActionContext()), summary: detachedFindingsSummary(findingsStats, description.total), filtered, sourceTotal: description.total, folders: folderSummaryCache.summary } })
             .catch(() => undefined); // A closed/expired secondary window is normal.
         }
       }, { target: { kind: "WebviewWindow", label: "main" } });

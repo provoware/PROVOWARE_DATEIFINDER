@@ -474,3 +474,7 @@ NI-20261208-02/07: Aktionsfreigabe aus 5d0a1a4 übernommen und an native Broker-
 09.12.2026 · NI-20261208-02: Segmentklick 793b84c auf korrigierten Filterstand 9a35841 übertragen; Vorgängergates und eigene CI erforderlich.
 
 09.12.2026 · NI-20261208-02: Segmentklick 1b3c90e auf UI-Testfix 2a693a8 übertragen; präziser Navigations-Locator und vollständige Historie erhalten. Eigene CI und grüner Vorgänger erforderlich.
+
+09.12.2026 · NI-20261208-02: Ordnergruppen-Oberfläche und begrenzte Projektion auf korrigiertem Filterstand 1b3c90e angeschlossen (isolierter Draft). Klappbare Übersicht über direkte Elternordner, zwölf größte Gruppen, weitere/unbekannte Treffer separat; globale Trefferbasis, identische Anzeigenamen bleiben getrennt. Nur Labels (max. 256 Unicode-Zeichen) und Zahlen übertragen, interne folderKey-Werte bleiben im Hauptfenster. Cache nach Session/Revision; keine zweite Suche, keine neuen Rechte, keine Ordneraktion. Rust-/TS-Validierung, Summen-/Schlüsselnegativtests und UI-Injektionstest ergänzt. Native Prüfung, CI und gegebenenfalls Ordnerfilter folgen; kein Main-Merge.
+
+09.12.2026 · NI-20261208-02: Ordnergruppen 1184632 auf korrigierten Segmentklick 5b81cea übertragen. Präziser Navigations-Locator, bisherige Assertions und vollständige Historie erhalten; weiterhin read-only, eigene CI erforderlich.
