@@ -31,7 +31,7 @@ test("TXT export distinguishes literal backslashes from encoded controls", () =>
 
 async function installSearchAdapter(
   page: import("@playwright/test").Page,
-  options: { listenerFailure?: boolean; itemCount?: number; limitReached?: boolean; reportedResultCount?: number; kinds?: string[]; sizes?: number[]; modifiedTimes?: (number | null)[]; createdTimes?: (number | null)[]; ownerUids?: (number | null)[]; folders?: string[]; names?: string[]; extensions?: string[]; previewContent?: string; imageModes?: ("valid" | "broken" | "denied")[]; delayFirstImage?: boolean; actionDelayMs?: number; linuxTrash?: "success" | "cancel" | "unsupported"; resources?: boolean; resize?: boolean; detachedWindow?: boolean } = {},
+  options: { listenerFailure?: boolean; itemCount?: number; limitReached?: boolean; reportedResultCount?: number; kinds?: string[]; sizes?: number[]; modifiedTimes?: (number | null)[]; createdTimes?: (number | null)[]; ownerUids?: (number | null)[]; folders?: string[]; names?: string[]; extensions?: string[]; previewContent?: string; imageModes?: ("valid" | "broken" | "denied")[]; delayFirstImage?: boolean; actionDelayMs?: number; linuxTrash?: "success" | "unresolved" | "cancel" | "unsupported"; resources?: boolean; resize?: boolean; detachedWindow?: boolean } = {},
 ) {
   await page.addInitScript((testOptions) => {
     const {
@@ -185,7 +185,7 @@ async function installSearchAdapter(
         if (request.action === "trash") {
           if (linuxTrash === "cancel") return null;
           if (linuxTrash === "unsupported") throw new Error("Systempapierkorb nicht verfügbar");
-          return { completed: 1, destination: "Systempapierkorb" };
+          return { completed: 1, destination: "Systempapierkorb", recoveryAvailable: linuxTrash === "success" };
         }
         const phase = request.action === "zip" ? "ZIP: Dateien vorbereitet"
           : request.action === "move" ? "Datei wird verschoben" : "Datei wird kopiert";
@@ -872,7 +872,8 @@ for (const action of ["copy", "move"] as const) {
   });
 }
 
-for (const outcome of ["success", "cancel", "unsupported"] as const) {
+for (const outcome of ["success", "unresolved", "cancel", "unsupported"] as const) {
+  const trashed = outcome === "success" || outcome === "unresolved";
   test("native trash preview handles " + outcome + " without affecting other selected files", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await installSearchAdapter(page, { itemCount: 2, names: ["a.pdf", "b.pdf"], linuxTrash: outcome });
@@ -888,7 +889,7 @@ for (const outcome of ["success", "cancel", "unsupported"] as const) {
     await expect(page.locator("#file-action-create-folder-label")).toBeHidden();
     await page.locator("#file-action-start").click();
     await expect(page.locator("#file-action-feedback")).toContainText(
-      outcome === "success" ? "Datei im Systempapierkorb" : outcome === "cancel" ? "Papierkorb nicht bestätigt" : "Systempapierkorb nicht verfügbar");
+      trashed ? "Datei im Systempapierkorb" : outcome === "cancel" ? "Papierkorb nicht bestätigt" : "Systempapierkorb nicht verfügbar");
     const request = await page.evaluate(() => (window as typeof window & {
       __lastFileActionRequest?: Record<string, unknown>;
     }).__lastFileActionRequest);
@@ -896,9 +897,12 @@ for (const outcome of ["success", "cancel", "unsupported"] as const) {
       action: "trash", pathKeys: ["invoice-key-1"], expectedIdentities: ["identity-1"],
       newFolderName: null, archiveName: null,
     });
+    const recover = page.locator("#file-action-recover");
+    if (outcome === "success") await expect(recover).toBeVisible();
+    else await expect(recover).toBeHidden();
     await page.locator("#file-action-cancel").click();
-    await expect(page.locator(".result-row")).toHaveCount(outcome === "success" ? 1 : 2);
-    await expect(page.locator("#selection-summary")).toContainText(outcome === "success" ? "1 Datei ausgewählt" : "2 Dateien ausgewählt");
+    await expect(page.locator(".result-row")).toHaveCount(trashed ? 1 : 2);
+    await expect(page.locator("#selection-summary")).toContainText(trashed ? "1 Datei ausgewählt" : "2 Dateien ausgewählt");
   });
 }
 

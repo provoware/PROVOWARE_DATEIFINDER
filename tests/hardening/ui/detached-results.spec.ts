@@ -132,14 +132,18 @@ test("year and size summaries preserve all counts including older and unknown", 
 
 test("chart filter requests whole-result projection and blocks actions until reset", async ({ page }) => {
   await page.addInitScript(() => {
-    Object.assign(window, { __DATEIFINDER_RESULTS_TEST_REQUEST__: async (_offset: number, _selection: unknown, _action: unknown, filter?: { session: string; filter: { mode: string; key: string } }) => {
+    let statisticsEnabled = true;
+    Object.assign(window, {
+      __setStatisticsEnabled__: (enabled: boolean) => { statisticsEnabled = enabled; },
+      __DATEIFINDER_RESULTS_TEST_REQUEST__: async (_offset: number, _selection: unknown, _action: unknown, filter?: { session: string; filter: { mode: string; key: string } }) => {
       Object.assign(window, { __lastChartFilter__: filter ?? null });
-      const filtered = !!filter;
+      const filtered = statisticsEnabled && !!filter;
       return { status: "ok", session: filtered ? "filter:test" : "test", revision: 1,
-        offset: 0, total: filtered ? 1 : 2, sourceTotal: 2, filtered, nextOffset: null, folders: null,
+        offset: 0, total: filtered ? 1 : 2, sourceTotal: 2, filtered, nextOffset: null,
+        folders: statisticsEnabled ? { groups: [{ label: "Fixture", count: 2 }], otherCount: 0, unknownCount: 0 } : null,
         searching: false, limitReached: false, theme: "cyan", selectionApplied: null, actionApplied: null,
         actions: { selectedCount: 1, copy: !filtered, move: !filtered, zip: !filtered, trash: false },
-        summary: { image: 1, document: 0, audio: 0, other: 1, totalBytes: 2, years: [], olderYears: 0, undated: 2, sizes: [0,2,0,0,0,0,0] },
+        summary: statisticsEnabled ? { image: 1, document: 0, audio: 0, other: 1, totalBytes: 2, years: [], olderYears: 0, undated: 2, sizes: [0,2,0,0,0,0,0] } : null,
         rows: Array.from({ length: filtered ? 1 : 2 }, (_, index) => ({ index, name: index ? "Text" : "Bild", path: "/fixture", nameTruncated: false, pathTruncated: false, kind: index ? "text" : "image", sizeBytes: 1, modifiedAt: null, selected: true, previewed: false })) };
     } });
   });
@@ -167,4 +171,22 @@ test("chart filter requests whole-result projection and blocks actions until res
   await expect(page.getByRole("button", { name: "Kopieren", exact: true })).toBeEnabled();
   await page.locator("#detached-summary-chart .detached-filter-segment").first().click();
   await expect(page.locator("#detached-count")).toHaveText("1 von 2 Treffer");
+
+  const refresh = page.getByRole("navigation", { name: "Trefferseiten", exact: true })
+    .getByRole("button", { name: "↻ Aktualisieren", exact: true });
+  const setStatisticsEnabled = (enabled: boolean) => page.evaluate((value) => {
+    (window as unknown as { __setStatisticsEnabled__: (enabled: boolean) => void }).__setStatisticsEnabled__(value);
+  }, enabled);
+  await expect(page.locator("#detached-folders")).toBeVisible();
+  await setStatisticsEnabled(false);
+  await refresh.click();
+  await expect(page.locator("#detached-count")).toHaveText("2 Treffer");
+  await expect(page.locator("#detached-statistics")).toBeHidden();
+  await expect(page.locator("#detached-folders")).toBeHidden();
+  await expect(page.getByRole("button", { name: "Kopieren", exact: true })).toBeEnabled();
+  await setStatisticsEnabled(true);
+  await refresh.click();
+  await expect(page.locator("#detached-statistics")).toBeVisible();
+  await expect(page.locator("#detached-count")).toHaveText("2 Treffer");
+  expect(await page.evaluate(() => (window as unknown as { __lastChartFilter__: unknown }).__lastChartFilter__)).toBeNull();
 });

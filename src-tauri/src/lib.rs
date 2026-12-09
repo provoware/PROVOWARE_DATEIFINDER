@@ -73,6 +73,7 @@ struct FileActionRequest {
 struct FileActionResult {
     completed: usize,
     destination: String,
+    recovery_available: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1231,6 +1232,7 @@ async fn execute_file_action(
     Ok(Some(FileActionResult {
         completed: outcome.completed,
         destination: outcome.destination.to_string_lossy().into_owned(),
+        recovery_available: false,
     }))
 }
 
@@ -1314,7 +1316,7 @@ async fn trash_preview_file(
         .path()
         .app_data_dir()
         .map_err(|error| error.to_string())?;
-    tauri::async_runtime::spawn_blocking(move || {
+    let recovery_available = tauri::async_runtime::spawn_blocking(move || {
         let journal = trash_journal::TrashJournal::prepare(
             &data_dir, &guard.id, &root, &path, &expected,
         )?;
@@ -1327,10 +1329,11 @@ async fn trash_preview_file(
         } else {
             None
         };
+        let recovery_available = candidate.is_some();
         let journal_result = journal.finish(result.is_ok(), candidate);
         let _guard = guard;
         match (result, journal_result) {
-            (Ok(()), Ok(())) => Ok(()),
+            (Ok(()), Ok(())) => Ok(recovery_available),
             (Err(error), Ok(())) => Err(error),
             (result, Err(error)) => Err(format!(
                 "{}. {error}. Bitte Quelle und Systempapierkorb prüfen; nicht automatisch wiederholen.",
@@ -1343,6 +1346,7 @@ async fn trash_preview_file(
     Ok(Some(FileActionResult {
         completed: 1,
         destination: "Systempapierkorb".into(),
+        recovery_available,
     }))
 }
 

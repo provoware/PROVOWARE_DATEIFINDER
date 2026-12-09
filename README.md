@@ -48,6 +48,8 @@ Lokale Dateinamen schnell durchsuchen – **Tauri 2 + Vanilla TypeScript + HTML/
 
 ## Status
 
+**Entwicklungs-Draft #110 · 09.12.2026.** Live-Statistiken sind standardmäßig aus und lassen sich in den Einstellungen aktivieren. Trefferzahl und Suchfortschritt bleiben sichtbar. Im Trefferfenster setzt das Abschalten auch den Diagrammfilter zurück. Nach einem bestätigten Papierkorbvorgang erscheint die Wiederherstellungskopie nur, wenn der konkrete Eintrag im privaten Journal zugeordnet und gespeichert werden konnte. Andernfalls ist der Systempapierkorb im Dateimanager der verfügbare Wiederherstellungsweg. Die lokalen Node- und Browserprüfungen für den Folgepatch sind erfolgreich. Die native Abnahme der KDE-/Wayland-Fenster und der Dateiaktionen steht aus.
+
 **Browser-Testschutz (02.11.2026, PR #88):** Playwright begrenzt einzelne Browseraktionen auf 15 Sekunden und Navigationen auf 30 Sekunden. Die bisherige 30-Sekunden-Testgrenze, 30-Sekunden-Serverstartgrenze und die bestehenden CI-Jobgrenzen bleiben unverändert. Vier Vertragsprüfungen einschließlich Negativfällen gegen fehlende, falsche und außerhalb des Browserbereichs platzierte Zeitgrenzen sichern die Konfiguration ab. Das betrifft ausschließlich die Testumgebung, nicht die Laufzeit der Dateisuche. Eine erfolgreiche CI-Prüfung ersetzt keine reale Kubuntu-Endabnahme.
 
 **v0.1.1 – Foundation Frozen / Desktop Search MVP**

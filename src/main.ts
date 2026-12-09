@@ -114,6 +114,7 @@ interface FileActionRequest {
 interface FileActionResult {
   completed: number;
   destination: string;
+  recoveryAvailable?: boolean;
 }
 
 interface FileActionProgress {
@@ -1296,7 +1297,7 @@ async function startFileAction(): Promise<void> {
         state.previewId = null;
       }
       for (const file of files) state.selectedIds.delete(file.id);
-      if (selectedAction === "trash") {
+      if (selectedAction === "trash" && result.recoveryAvailable === true) {
         recoveryTarget = { root, sessionId: request.sessionId };
         ui.fileActionRecover.hidden = false;
       }
