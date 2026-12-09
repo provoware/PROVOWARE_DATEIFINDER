@@ -3,22 +3,24 @@ import { formatResultRowDate } from "./date-format";
 import { RESULT_WINDOW_PAGE_SIZE, RESULT_WINDOW_MAX_RESULTS, type ResultWindowPage } from "./result-window-page";
 
 import { detachedSummaryGroups, validDetachedFindingsSummary, type DetachedFindingsSummary, type InsightMode } from "./findings-insights";
+import { chartFilterAt, type SessionChartFilter } from "./result-insight-filter";
 import type { ResultWindowSelection } from "./result-window-selection";
 import type { DetachedAction, DetachedActionIntent, DetachedActionAvailability } from "./result-window-action";
 
 type Page = Extract<ResultWindowPage, { status: "ok" }> & {
   theme: "cyan" | "purple" | "green" | "orange"; selectionApplied: boolean | null;
   actionApplied: boolean | null; actions: DetachedActionAvailability; summary: DetachedFindingsSummary | null;
+  filtered: boolean; sourceTotal: number;
 };
-type Request = (offset: number, selection?: ResultWindowSelection, action?: DetachedActionIntent) => Promise<unknown>;
+type Request = (offset: number, selection?: ResultWindowSelection, action?: DetachedActionIntent, chartFilter?: SessionChartFilter) => Promise<unknown>;
 declare global {
   interface Window { __DATEIFINDER_RESULTS_TEST_REQUEST__?: Request }
 }
 const request: Request = (import.meta.env.MODE === "test" && window.__DATEIFINDER_RESULTS_TEST_REQUEST__)
-  || ((offset, selection, action) => action
+  || ((offset, selection, action, chartFilter) => action
     ? invoke("request_results_action", { offset, action })
     : selection ? invoke("request_results_selection", { offset, selection })
-      : invoke("request_results_page", { offset }));
+      : chartFilter ? invoke("request_results_page", { offset, chartFilter }) : invoke("request_results_page", { offset }));
 function byId<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
   if (!node) throw new Error("Missing results element: " + id);
@@ -36,6 +38,8 @@ const summaryText = byId("detached-summary-text");
 const summaryChart = byId("detached-summary-chart");
 const summaryLegend = byId("detached-summary-legend");
 const summaryMode = byId<HTMLSelectElement>("detached-summary-mode");
+const clearFilter = byId<HTMLButtonElement>("detached-filter-clear");
+const filterStatus = byId("detached-filter-status");
 function validPage(value: unknown): value is Page {
   if (!value || typeof value !== "object") return false;
   const p = value as Page;
@@ -48,9 +52,13 @@ function validPage(value: unknown): value is Page {
     || typeof p.searching !== "boolean" || typeof p.limitReached !== "boolean"
     || (p.selectionApplied !== null && typeof p.selectionApplied !== "boolean")
     || (p.actionApplied !== null && typeof p.actionApplied !== "boolean")
-    || (p.summary !== null && !validDetachedFindingsSummary(p.summary, p.total))
+    || typeof p.filtered !== "boolean" || !integer(p.sourceTotal, RESULT_WINDOW_MAX_RESULTS)
+    || p.sourceTotal < p.total || (!p.filtered && p.sourceTotal !== p.total)
+    || (p.filtered && (!p.session.startsWith("filter:") || p.selectionApplied !== null || p.actionApplied !== null))
+    || (!p.filtered && p.session.startsWith("filter:"))
+    || (p.summary !== null && !validDetachedFindingsSummary(p.summary, p.sourceTotal))
     || !p.actions || !integer(p.actions.selectedCount, RESULT_WINDOW_MAX_RESULTS)
-    || actionKinds.some(kind => typeof p.actions[kind] !== "boolean")
+    || actionKinds.some(kind => typeof p.actions[kind] !== "boolean" || (p.filtered && p.actions[kind]))
     || !["cyan", "purple", "green", "orange"].includes(p.theme)) return false;
   return p.rows.every((row, i) => row && row.index === p.offset + i
     && typeof row.name === "string" && row.name.length <= 256
@@ -75,6 +83,8 @@ function cell(text: string): HTMLTableCellElement {
   return td;
 }
 let current: Page | null = null;
+let activeFilter: SessionChartFilter | undefined;
+let activeLabel = "";
 let busy = false;
 let stopped = false;
 let timer: number | undefined;
@@ -82,8 +92,11 @@ function controls(): void {
   ui.prev.disabled = busy || !current || current.offset === 0;
   ui.next.disabled = busy || !current || current.nextOffset === null;
   ui.refresh.disabled = busy;
-  for (const kind of actionKinds) actionButtons[kind].disabled = busy || !current?.actions[kind];
-  for (const checkbox of ui.rows.querySelectorAll<HTMLInputElement>("input[type=checkbox]")) checkbox.disabled = busy;
+  for (const kind of actionKinds) actionButtons[kind].disabled = busy || !!activeFilter || !current?.actions[kind];
+  for (const checkbox of ui.rows.querySelectorAll<HTMLInputElement>("input[type=checkbox]")) checkbox.disabled = busy || !!activeFilter || !!current?.filtered;
+  clearFilter.disabled = busy || !activeFilter;
+  for (const button of summaryLegend.querySelectorAll<HTMLButtonElement>("button")) button.disabled = busy || !current;
+  filterStatus.textContent = activeFilter ? `Filter: ${activeLabel} · Nur Ansicht; Dateiaktionen nach Zurücksetzen.` : "Kein Diagrammfilter";
 }
 function renderSummary(page: Page | null): void {
   summaryChart.replaceChildren();
@@ -95,30 +108,50 @@ function renderSummary(page: Page | null): void {
   }
   const s = page.summary;
   const prefix = page.searching ? "Zwischenstand" : page.limitReached ? "Begrenzt" : "Alle angezeigten Treffer";
-  summaryText.textContent = `${prefix}: ${number.format(page.total)} · bekannte Größe: ${s.totalBytes === Number.MAX_SAFE_INTEGER ? "mindestens " : ""}${bytes(s.totalBytes)}`;
+  summaryText.textContent = `${prefix}: ${number.format(page.sourceTotal)} · bekannte Größe: ${s.totalBytes === Number.MAX_SAFE_INTEGER ? "mindestens " : ""}${bytes(s.totalBytes)}`;
   const mode: InsightMode = summaryMode.value === "year" ? "year" : summaryMode.value === "size" ? "size" : "type";
   const groups = detachedSummaryGroups(s, mode);
-  for (const group of groups) {
+  for (const [index, group] of groups.entries()) {
     if (!group.count) continue;
     const segment = document.createElement("span");
     segment.className = "insights-chart-segment";
-    segment.style.flex = `0 0 ${100 * group.count / page.total}%`;
+    segment.style.flex = `0 0 ${100 * group.count / page.sourceTotal}%`;
     segment.style.backgroundColor = group.color;
     segment.setAttribute("aria-hidden", "true");
     summaryChart.append(segment);
     const item = document.createElement("li");
-    item.textContent = `${group.label}: ${number.format(group.count)}`;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = `${group.label}: ${number.format(group.count)}`;
+    const filter = chartFilterAt(s, mode, index);
+    button.disabled = busy || !filter;
+    button.addEventListener("click", () => {
+      if (!filter || busy || stopped || document.hidden || current !== page) return;
+      const session = page.filtered ? activeFilter?.session : page.session;
+      if (!session) return;
+      activeFilter = { session, filter };
+      activeLabel = group.label;
+      void refresh(0);
+    });
+    item.append(button);
     summaryLegend.append(item);
   }
   summaryChart.setAttribute("aria-label", groups.map(g => `${g.label}: ${number.format(g.count)}`).join(", "));
 }
-summaryMode.addEventListener("change", () => renderSummary(current));
+summaryMode.addEventListener("change", () => { renderSummary(current); controls(); });
+clearFilter.addEventListener("click", () => {
+  if (busy || stopped || document.hidden || !activeFilter) return;
+  activeFilter = undefined;
+  activeLabel = "";
+  void refresh(0);
+});
 function render(page: Page): void {
   const previous = current;
   current = page;
+  if (!page.filtered) { activeFilter = undefined; activeLabel = ""; }
   renderSummary(page);
   document.body.dataset.theme = page.theme;
-  ui.count.textContent = number.format(page.total) + " Treffer";
+  ui.count.textContent = number.format(page.total) + (page.filtered ? " von " + number.format(page.sourceTotal) : "") + " Treffer";
   selectedCount.textContent = number.format(page.actions.selectedCount) + " ausgewählt";
   ui.range.textContent = page.rows.length ? number.format(page.offset + 1) + "–" + number.format(page.offset + page.rows.length) : "Keine Treffer";
   ui.status.dataset.error = "false";
@@ -131,7 +164,7 @@ function render(page: Page): void {
     ui.status.dataset.error = String(!page.actionApplied);
     ui.status.textContent = page.actionApplied ? "Bestätigung im Hauptfenster geöffnet" : "Aktion nicht verfügbar · Auswahl oder Hauptfenster prüfen";
   }
-  if (previous?.session === page.session && previous.revision === page.revision && previous.offset === page.offset && previous.theme === page.theme) return;
+  if (previous?.session === page.session && previous.revision === page.revision && previous.offset === page.offset && previous.theme === page.theme && !page.filtered && !previous.filtered) return;
   const fragment = document.createDocumentFragment();
   for (const row of page.rows) {
     const tr = document.createElement("tr");
@@ -148,7 +181,7 @@ function render(page: Page): void {
     choice.setAttribute("aria-label", "Auswählen: " + row.name);
     choice.addEventListener("click", (event) => {
       event.preventDefault();
-      if (busy || stopped || current?.session !== page.session || current.revision !== page.revision) return;
+      if (busy || stopped || activeFilter || page.filtered || current?.session !== page.session || current.revision !== page.revision) return;
       void refresh(page.offset, { session: page.session, revision: page.revision, index: row.index, selected: !row.selected });
     });
     const selectionCell = cell("");
@@ -163,20 +196,23 @@ function schedule(): void {
   if (!stopped && !document.hidden) timer = window.setTimeout(() => { void refresh(current?.offset ?? 0); }, current?.searching ? 1000 : 2500);
 }
 async function refresh(offset: number, selection?: ResultWindowSelection, action?: DetachedActionIntent): Promise<void> {
-  if (busy || stopped || document.hidden) return;
+  if (busy || stopped || document.hidden || (activeFilter && (selection || action))) return;
   window.clearTimeout(timer);
   busy = true;
   controls();
   try {
-    let result = await request(offset, selection, action);
+    let result = await request(offset, selection, action, activeFilter);
     if (!validPage(result)) throw new Error("Ungültige Trefferantwort");
     if (current && result.session !== current.session && result.offset !== 0) {
-      result = await request(0);
+      result = await request(0, undefined, undefined, activeFilter);
       if (!validPage(result)) throw new Error("Ungültige Trefferantwort");
     }
+    if (result.filtered && (!activeFilter || result.session !== "filter:" + activeFilter.session)) throw new Error("Ungültige Filterantwort");
     if (!stopped) render(result);
   } catch {
     current = null;
+    activeFilter = undefined;
+    activeLabel = "";
     renderSummary(null);
     ui.rows.replaceChildren();
     ui.count.textContent = "–";
@@ -192,7 +228,7 @@ async function refresh(offset: number, selection?: ResultWindowSelection, action
 }
 for (const kind of actionKinds) actionButtons[kind].addEventListener("click", () => {
   const page = current;
-  if (page?.actions[kind] && !busy) void refresh(page.offset, undefined, { session: page.session, revision: page.revision, action: kind });
+  if (page?.actions[kind] && !busy && !activeFilter && !page.filtered) void refresh(page.offset, undefined, { session: page.session, revision: page.revision, action: kind });
 });
 ui.prev.addEventListener("click", () => { void refresh(Math.max(0, (current?.offset ?? 0) - RESULT_WINDOW_PAGE_SIZE)); });
 ui.next.addEventListener("click", () => { if (current?.nextOffset != null) void refresh(current.nextOffset); });

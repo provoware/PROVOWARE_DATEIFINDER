@@ -16,6 +16,8 @@ import { startResourceMonitor, type ResourceSample } from "./resource-monitor";
 import { installWindowResize, type ResizeDirection } from "./window-resize";
 import { installPreviewSplitter } from "./preview-splitter";
 import { createResultWindowState } from "./result-window-state";
+import { readResultWindowPage } from "./result-window-page";
+import { filterChartRows, parseSessionChartFilter } from "./result-insight-filter";
 import { resolveResultWindowSelection } from "./result-window-selection";
 import { detachedActionAvailability, resolveDetachedAction, type DetachedActionContext } from "./result-window-action";
 
@@ -1529,9 +1531,12 @@ async function initialize(): Promise<void> {
 
   if (!browserTestAdapter && ["linux", "windows", "macos"].includes(state.platform.platform.toLowerCase())) {
     try {
-      const unlistenResults = await listen<{ requestId: number; offset: number; selection: unknown; action: unknown }>("results-page-request", ({ payload }) => {
+      const unlistenResults = await listen<{ requestId: number; offset: number; selection: unknown; action: unknown; chartFilter: unknown }>("results-page-request", ({ payload }) => {
         if (!Number.isSafeInteger(payload.requestId) || !Number.isSafeInteger(payload.offset)
             || payload.offset < 0 || payload.offset > 20_000) return;
+        if (payload.chartFilter != null && (payload.selection != null || payload.action != null)) return;
+        const filter = payload.chartFilter == null ? null : parseSessionChartFilter(payload.chartFilter);
+        if (payload.chartFilter != null && !filter) return;
         let selectionApplied: boolean | null = null;
         if (payload.selection != null) {
           const selection = state.fileActionBusy || ui.fileActionDialog.open || ui.settingsDialog.open ? null : resolveResultWindowSelection(
@@ -1555,10 +1560,16 @@ async function initialize(): Promise<void> {
           }
         }
         const description = resultWindowState.describe();
-        const offset = Math.min(payload.offset, Math.max(0, Math.floor((description.total - 1) / 64) * 64));
-        const page = resultWindowState.readPage({ ...description, offset });
+        const filteredRows = filter?.session === description.session ? filterChartRows(state.results, filter.filter) : null;
+        const filtered = filteredRows !== null;
+        const total = filteredRows?.length ?? description.total;
+        const offset = Math.min(filter && !filtered ? 0 : payload.offset, Math.max(0, Math.floor((total - 1) / 64) * 64));
+        const filteredSession = "filter:" + description.session;
+        const page = filteredRows ? readResultWindowPage({ ...description, session: filteredSession, rows: filteredRows,
+          selectedIds: state.selectedIds, previewId: state.previewId }, { session: filteredSession, revision: description.revision, offset })
+          : resultWindowState.readPage({ ...description, offset });
         if (page.status === "ok") {
-          void invoke("respond_results_page", { requestId: payload.requestId, page: { ...page, theme: state.theme, selectionApplied, actionApplied, actions: detachedActionAvailability(detachedActionContext()), summary: detachedFindingsSummary(findingsStats, page.total) } })
+          void invoke("respond_results_page", { requestId: payload.requestId, page: { ...page, theme: state.theme, selectionApplied, actionApplied, actions: filtered ? { selectedCount: state.selectedIds.size, copy: false, move: false, zip: false, trash: false } : detachedActionAvailability(detachedActionContext()), summary: detachedFindingsSummary(findingsStats, description.total), filtered, sourceTotal: description.total } })
             .catch(() => undefined); // A closed/expired secondary window is normal.
         }
       }, { target: { kind: "WebviewWindow", label: "main" } });

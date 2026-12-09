@@ -1714,6 +1714,48 @@ struct ResultsActionIntent {
     action: String,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(untagged)]
+enum ChartFilterKey {
+    Text(String),
+    Year(i32),
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ResultsChartFilter {
+    mode: String,
+    key: ChartFilterKey,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SessionResultsChartFilter {
+    session: String,
+    filter: ResultsChartFilter,
+}
+
+impl SessionResultsChartFilter {
+    fn valid(&self) -> bool {
+        !self.session.is_empty()
+            && self.session.len() <= 100
+            && match (self.filter.mode.as_str(), &self.filter.key) {
+                ("type", ChartFilterKey::Text(key)) => {
+                    matches!(key.as_str(), "image" | "document" | "audio" | "other")
+                }
+                ("size", ChartFilterKey::Text(key)) => matches!(
+                    key.as_str(),
+                    "empty" | "small" | "medium" | "large" | "huge" | "giant" | "unknown"
+                ),
+                ("year", ChartFilterKey::Text(key)) => key == "unknown",
+                ("year" | "older", ChartFilterKey::Year(year)) => {
+                    (-300_000..=300_000).contains(year)
+                }
+                _ => false,
+            }
+    }
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ResultsPageRequest {
@@ -1721,14 +1763,19 @@ struct ResultsPageRequest {
     offset: u32,
     selection: Option<ResultsSelection>,
     action: Option<ResultsActionIntent>,
+    chart_filter: Option<SessionResultsChartFilter>,
 }
 
 #[tauri::command]
 async fn request_results_page(
     window: tauri::WebviewWindow,
     offset: u32,
+    chart_filter: Option<SessionResultsChartFilter>,
 ) -> Result<serde_json::Value, String> {
-    relay_results_request(window, offset, None, None).await
+    if chart_filter.as_ref().is_some_and(|filter| !filter.valid()) {
+        return Err("Ungültiger Diagrammfilter.".into());
+    }
+    relay_results_request(window, offset, None, None, chart_filter).await
 }
 
 #[tauri::command]
@@ -1747,7 +1794,7 @@ async fn request_results_selection(
     {
         return Err("Ungültige Trefferauswahl.".into());
     }
-    relay_results_request(window, offset, Some(selection), None).await
+    relay_results_request(window, offset, Some(selection), None, None).await
 }
 
 #[tauri::command]
@@ -1765,7 +1812,7 @@ async fn request_results_action(
         return Err("Ungültige Aktionsanfrage.".into());
     }
     let app = window.app_handle().clone();
-    let page = relay_results_request(window, offset, None, Some(action)).await?;
+    let page = relay_results_request(window, offset, None, Some(action), None).await?;
     if page
         .get("actionApplied")
         .and_then(serde_json::Value::as_bool)
@@ -1784,6 +1831,7 @@ async fn relay_results_request(
     offset: u32,
     selection: Option<ResultsSelection>,
     action: Option<ResultsActionIntent>,
+    chart_filter: Option<SessionResultsChartFilter>,
 ) -> Result<serde_json::Value, String> {
     if window.label() != "results" || offset > 20_000 {
         return Err("Ungültige Trefferanfrage.".into());
@@ -1798,6 +1846,7 @@ async fn relay_results_request(
             offset,
             selection,
             action,
+            chart_filter,
         },
     ) {
         app.state::<results_broker::ResultsBroker>().clear(id);
