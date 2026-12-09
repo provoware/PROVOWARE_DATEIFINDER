@@ -4,7 +4,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { LazyStore } from "@tauri-apps/plugin-store";
-import { addFindingsBatch, createFindingsStats, insightGroups, type InsightMode } from "./findings-insights";
+import { addFindingsBatch, createFindingsStats, detachedFindingsSummary, insightGroups, type InsightMode } from "./findings-insights";
 import { formatDate, formatResultRowDate } from "./date-format";
 import { MAX_PRESETS, isSearchQueryWithinTokenLimit, isValidPresetContent, normalizeZoom, parsePresets, presetNameKey, type SearchPreset } from "./preferences";
 import { isSearchQueryWithinByteLimit } from "./search-query";
@@ -1558,7 +1558,7 @@ async function initialize(): Promise<void> {
         const offset = Math.min(payload.offset, Math.max(0, Math.floor((description.total - 1) / 64) * 64));
         const page = resultWindowState.readPage({ ...description, offset });
         if (page.status === "ok") {
-          void invoke("respond_results_page", { requestId: payload.requestId, page: { ...page, theme: state.theme, selectionApplied, actionApplied, actions: detachedActionAvailability(detachedActionContext()) } })
+          void invoke("respond_results_page", { requestId: payload.requestId, page: { ...page, theme: state.theme, selectionApplied, actionApplied, actions: detachedActionAvailability(detachedActionContext()), summary: detachedFindingsSummary(findingsStats, page.total) } })
             .catch(() => undefined); // A closed/expired secondary window is normal.
         }
       }, { target: { kind: "WebviewWindow", label: "main" } });

@@ -65,6 +65,7 @@ fn valid_page(page: &Value) -> bool {
         "selectionApplied",
         "actionApplied",
         "actions",
+        "summary",
     ];
     let row_keys = [
         "index",
@@ -116,6 +117,9 @@ fn valid_page(page: &Value) -> bool {
             .get("actionApplied")
             .is_some_and(|v| v.is_null() || v.is_boolean())
         && object.get("actions").is_some_and(valid_actions)
+        && object.get("summary").is_some_and(|summary| {
+            summary.is_null() || valid_summary(summary, object.get("total").and_then(Value::as_u64))
+        })
         && rows.len() <= 64
         && rows.iter().all(|row| {
             row.as_object().is_some_and(|r| {
@@ -125,6 +129,30 @@ fn valid_page(page: &Value) -> bool {
             })
         })
         && serde_json::to_vec(page).is_ok_and(|bytes| bytes.len() <= MAX_PAGE_BYTES)
+}
+
+fn valid_summary(value: &Value, total: Option<u64>) -> bool {
+    let (Some(summary), Some(total)) = (value.as_object(), total) else {
+        return false;
+    };
+    if summary.len() != 5 || total > 20_000 {
+        return false;
+    }
+    let mut sum = 0;
+    for key in ["image", "document", "audio", "other"] {
+        let Some(count) = summary.get(key).and_then(Value::as_u64) else {
+            return false;
+        };
+        if count > total {
+            return false;
+        }
+        sum += count;
+    }
+    sum == total
+        && summary
+            .get("totalBytes")
+            .and_then(Value::as_u64)
+            .is_some_and(|n| n <= 9_007_199_254_740_991)
 }
 
 fn valid_actions(value: &Value) -> bool {
@@ -149,7 +177,20 @@ mod tests {
     fn page() -> Value {
         json!({"status":"ok","session":"test","revision":0,"offset":0,"total":0,
             "nextOffset":null,"searching":false,"limitReached":false,"rows":[],"theme":"cyan","selectionApplied":null,"actionApplied":null,
-            "actions":{"selectedCount":0,"copy":false,"move":false,"zip":false,"trash":false}})
+            "actions":{"selectedCount":0,"copy":false,"move":false,"zip":false,"trash":false},"summary":null})
+    }
+
+    #[test]
+    fn summary_counts_are_bounded_and_match_total() {
+        let valid = json!({"image":1,"document":2,"audio":0,"other":0,"totalBytes":10});
+        assert!(valid_summary(&valid, Some(3)));
+        assert!(!valid_summary(&valid, Some(2)));
+        let mut invalid = valid.clone();
+        invalid["totalBytes"] = json!(9_007_199_254_740_992_u64);
+        assert!(!valid_summary(&invalid, Some(3)));
+        invalid = valid;
+        invalid["path"] = json!("/private");
+        assert!(!valid_summary(&invalid, Some(3)));
     }
 
     #[test]
