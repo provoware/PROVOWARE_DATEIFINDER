@@ -135,6 +135,49 @@ fn owned_directory(path: &Path) -> bool {
 
 // Read Linux mountinfo rather than guessing from st_dev (bind mounts may
 // share device numbers). Reject ambiguous stacked mount points.
+// Bind recovery to the current boot, mount instance, and original parent.
+// Linux mount IDs may be recycled; the parent device/inode adds a second
+// independent check. This intentionally rejects remounts, rather than trying
+// to infer a persistent physical volume identity from a path.
+pub(crate) fn recovery_anchor(original: &Path) -> Option<String> {
+    let parent = original.parent()?;
+    if parent.canonicalize().ok().as_deref() != Some(parent) {
+        return None;
+    }
+    let directory = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(parent)
+        .ok()?;
+    let metadata = directory.metadata().ok()?;
+    let fd = directory.as_raw_fd();
+    if fs::read_link(format!("/proc/self/fd/{fd}")).ok().as_deref() != Some(parent) {
+        return None;
+    }
+    let fdinfo = fs::read_to_string(format!("/proc/self/fdinfo/{fd}")).ok()?;
+    let mount_id = fdinfo
+        .lines()
+        .find_map(|line| line.strip_prefix("mnt_id:"))?
+        .trim()
+        .parse::<u64>()
+        .ok()?;
+    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+    let boot = boot.trim();
+    if boot.len() != 36 || !boot.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+        return None;
+    }
+    let current = fs::metadata(parent).ok()?;
+    if current.dev() != metadata.dev() || current.ino() != metadata.ino() {
+        return None;
+    }
+    Some(format!(
+        "{}:{mount_id}:{}:{}",
+        boot,
+        metadata.dev(),
+        metadata.ino()
+    ))
+}
+
 fn mount_topdir(original: &Path) -> Option<PathBuf> {
     let parent = original.parent()?;
     if parent.canonicalize().ok().as_deref() != Some(parent) {
@@ -309,6 +352,7 @@ pub(crate) fn recover_copy(
     candidate: &Candidate,
     cancelled: &AtomicBool,
 ) -> Result<(), String> {
+    let original_anchor = recovery_anchor(original).ok_or("Datenträgeridentität nicht prüfbar.")?;
     let volume_topdir = mount_topdir(original);
     let volume_roots = volume_topdir
         .as_deref()
@@ -350,8 +394,14 @@ pub(crate) fn recover_copy(
         .map_err(|error| error.to_string())?;
     let anchor = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
     let destination = anchor.join(name);
+    let directory_metadata = directory.metadata().map_err(|error| error.to_string())?;
     let unchanged = || {
         fs::read_link(&anchor).ok().as_deref() == Some(parent)
+            && recovery_anchor(original).as_deref() == Some(original_anchor.as_str())
+            && fs::metadata(parent).is_ok_and(|metadata| {
+                metadata.dev() == directory_metadata.dev()
+                    && metadata.ino() == directory_metadata.ino()
+            })
             && root.canonicalize().ok().as_deref() == Some(root)
             && parent.canonicalize().ok().as_deref() == Some(parent)
     };
@@ -430,6 +480,9 @@ pub(crate) fn recover_copy(
         .sync_all()
         .map_err(|error| error.to_string())?;
     check_cancel()?;
+    if !unchanged() {
+        return Err("Datenträger oder Originalordner wurde verändert.".into());
+    }
     // Atomic no-clobber publication, including a target created during the copy.
     temporary.persist_noclobber(&destination).map_err(|error| {
         format!(
@@ -449,6 +502,22 @@ pub(crate) fn recover_copy(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovery_anchor_rejects_replaced_parent() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let parent = root.join("source");
+        fs::create_dir(&parent).unwrap();
+        let original = parent.join("file");
+        let before = recovery_anchor(&original).unwrap();
+        assert_eq!(recovery_anchor(&original).as_deref(), Some(before.as_str()));
+        fs::rename(&parent, root.join("old")).unwrap();
+        fs::create_dir(&parent).unwrap();
+        assert_ne!(recovery_anchor(&original).as_deref(), Some(before.as_str()));
+        fs::remove_dir(&parent).unwrap();
+        assert!(recovery_anchor(&original).is_none());
+    }
 
     #[test]
     fn mountinfo_uses_deepest_component_and_rejects_stacked_mounts() {
