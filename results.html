@@ -29,7 +29,9 @@
       </nav>
       <p class="detached-results-status" id="detached-status" role="status">Noch nicht verbunden</p>
       <details class="detached-summary">
-        <summary>Trefferstatistik · Dateitypen</summary>
+        <summary>Trefferstatistik</summary>
+        <label for="detached-summary-mode">Auswertung</label>
+        <select id="detached-summary-mode"><option value="type">Dateitypen</option><option value="year">Änderungsjahr</option><option value="size">Dateigröße</option></select>
         <p id="detached-summary-text">Statistik nicht verfügbar</p>
         <div id="detached-summary-chart" class="insights-chart" role="img" aria-label="Statistik nicht verfügbar"></div>
         <ul id="detached-summary-legend" class="insights-legend"></ul>

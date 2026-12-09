@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { formatResultRowDate } from "./date-format";
 import { RESULT_WINDOW_PAGE_SIZE, RESULT_WINDOW_MAX_RESULTS, type ResultWindowPage } from "./result-window-page";
 
-import { validDetachedFindingsSummary, type DetachedFindingsSummary } from "./findings-insights";
+import { detachedSummaryGroups, validDetachedFindingsSummary, type DetachedFindingsSummary, type InsightMode } from "./findings-insights";
 import type { ResultWindowSelection } from "./result-window-selection";
 import type { DetachedAction, DetachedActionIntent, DetachedActionAvailability } from "./result-window-action";
 
@@ -35,6 +35,7 @@ const selectedCount = byId("detached-selected");
 const summaryText = byId("detached-summary-text");
 const summaryChart = byId("detached-summary-chart");
 const summaryLegend = byId("detached-summary-legend");
+const summaryMode = byId<HTMLSelectElement>("detached-summary-mode");
 function validPage(value: unknown): value is Page {
   if (!value || typeof value !== "object") return false;
   const p = value as Page;
@@ -95,12 +96,8 @@ function renderSummary(page: Page | null): void {
   const s = page.summary;
   const prefix = page.searching ? "Zwischenstand" : page.limitReached ? "Begrenzt" : "Alle angezeigten Treffer";
   summaryText.textContent = `${prefix}: ${number.format(page.total)} · bekannte Größe: ${s.totalBytes === Number.MAX_SAFE_INTEGER ? "mindestens " : ""}${bytes(s.totalBytes)}`;
-  const groups = [
-    { label: "Bilder", count: s.image, color: "#2da9d6" },
-    { label: "Dokumente", count: s.document, color: "#f25a71" },
-    { label: "Audio", count: s.audio, color: "#a36beb" },
-    { label: "Sonstige", count: s.other, color: "#69ae7e" },
-  ];
+  const mode: InsightMode = summaryMode.value === "year" ? "year" : summaryMode.value === "size" ? "size" : "type";
+  const groups = detachedSummaryGroups(s, mode);
   for (const group of groups) {
     if (!group.count) continue;
     const segment = document.createElement("span");
@@ -115,6 +112,7 @@ function renderSummary(page: Page | null): void {
   }
   summaryChart.setAttribute("aria-label", groups.map(g => `${g.label}: ${number.format(g.count)}`).join(", "));
 }
+summaryMode.addEventListener("change", () => renderSummary(current));
 function render(page: Page): void {
   const previous = current;
   current = page;

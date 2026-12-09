@@ -8,7 +8,7 @@ test("detached results page displays bounded read-only rows and navigation", asy
       return { status: "ok", session: "test", revision: 1, offset, total,
         nextOffset: end < total ? end : null, searching: false, limitReached: true, theme: "purple", selectionApplied: null, actionApplied: null,
         actions: { selectedCount: 1, copy: true, move: true, zip: true, trash: false },
-        summary: { image: 0, document: 0, audio: 0, other: 130, totalBytes: 133120 },
+        summary: { image: 0, document: 0, audio: 0, other: 130, totalBytes: 133120, years: [], olderYears: 0, undated: 130, sizes: [0,130,0,0,0,0,0] },
         rows: Array.from({ length: end - offset }, (_, i) => ({
           index: offset + i, name: "Datei " + (offset + i), path: "/fixture/<img src=x>",
           nameTruncated: false, pathTruncated: false, kind: "text", sizeBytes: 1024,
@@ -22,9 +22,14 @@ test("detached results page displays bounded read-only rows and navigation", asy
   await expect(page.locator("body")).toHaveAttribute("data-theme", "purple");
   await expect(page.getByRole("status")).toContainText("Liste unvollständig");
   await expect(page.locator("#detached-rows img")).toHaveCount(0);
-  await page.getByText("Trefferstatistik · Dateitypen", { exact: true }).click();
+  await page.getByText("Trefferstatistik", { exact: true }).click();
   await expect(page.locator("#detached-summary-text")).toContainText("Begrenzt: 130");
   await expect(page.locator("#detached-summary-legend")).toHaveText("Sonstige: 130");
+  await page.getByLabel("Auswertung").selectOption("year");
+  await expect(page.locator("#detached-summary-legend")).toHaveText("Ohne Datum: 130");
+  await page.getByLabel("Auswertung").selectOption("size");
+  await expect(page.locator("#detached-summary-legend")).toHaveText("Unter 1 MiB: 130");
+  await page.getByLabel("Auswertung").selectOption("type");
   await page.getByRole("button", { name: "Weiter" }).click();
   await expect(page.locator("#detached-range")).toHaveText("65–128");
   await expect(page.locator("#detached-summary-legend")).toHaveText("Sonstige: 130");
@@ -96,8 +101,22 @@ test("detached summary reuses bounded all-result aggregates", async () => {
   const stats = createFindingsStats();
   addFindingsBatch(stats, Array.from({ length: 20_000 }, (_, i) => ({ kind: i % 2 ? "image" : "text", sizeBytes: 1, modifiedAt: null })));
   const summary = detachedFindingsSummary(stats, 20_000);
-  expect(summary).toEqual({ image: 10_000, document: 0, audio: 0, other: 10_000, totalBytes: 20_000 });
+  expect(summary).toEqual({ image: 10_000, document: 0, audio: 0, other: 10_000, totalBytes: 20_000, years: [], olderYears: 0, undated: 20_000, sizes: [0,20_000,0,0,0,0,0] });
   expect(detachedFindingsSummary(stats, 19_999)).toBeNull();
   expect(validDetachedFindingsSummary({ ...summary, path: "/private" }, 20_000)).toBe(false);
   expect(validDetachedFindingsSummary({ ...summary, other: 1 }, 20_000)).toBe(false);
+});
+
+
+test("year and size summaries preserve all counts including older and unknown", async () => {
+  const { addFindingsBatch, createFindingsStats, detachedFindingsSummary, validDetachedFindingsSummary } = await import("../../../src/findings-insights");
+  const stats = createFindingsStats();
+  addFindingsBatch(stats, [...Array.from({ length: 6 }, (_, i) => ({ kind: "image", sizeBytes: i === 0 ? 0 : 1024 * 1024, modifiedAt: new Date(2026 - i, 6, 1).getTime() })), { kind: "text", sizeBytes: -1, modifiedAt: null }]);
+  const summary = detachedFindingsSummary(stats, 7);
+  expect(summary?.years.map(g => g.year)).toEqual([2026,2025,2024,2023,2022]);
+  expect(summary?.olderYears).toBe(1);
+  expect(summary?.undated).toBe(1);
+  expect(summary?.sizes).toEqual([1,0,5,0,0,0,1]);
+  expect(validDetachedFindingsSummary({ ...summary, sizes: [0,0,0,0,0,0,0] }, 7)).toBe(false);
+  expect(validDetachedFindingsSummary({ ...summary, years: [{year:2026,count:3},{year:2026,count:2}], olderYears: 0, undated: 2 }, 7)).toBe(false);
 });

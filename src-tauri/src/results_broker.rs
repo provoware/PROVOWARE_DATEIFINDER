@@ -135,7 +135,7 @@ fn valid_summary(value: &Value, total: Option<u64>) -> bool {
     let (Some(summary), Some(total)) = (value.as_object(), total) else {
         return false;
     };
-    if summary.len() != 5 || total > 20_000 {
+    if summary.len() != 9 || total > 20_000 {
         return false;
     }
     let mut sum = 0;
@@ -149,10 +149,66 @@ fn valid_summary(value: &Value, total: Option<u64>) -> bool {
         sum += count;
     }
     sum == total
+        && valid_years(summary, total)
+        && valid_sizes(summary.get("sizes"), total)
         && summary
             .get("totalBytes")
             .and_then(Value::as_u64)
             .is_some_and(|n| n <= 9_007_199_254_740_991)
+}
+
+fn valid_years(summary: &serde_json::Map<String, Value>, total: u64) -> bool {
+    let (Some(years), Some(older), Some(undated)) = (
+        summary.get("years").and_then(Value::as_array),
+        summary.get("olderYears").and_then(Value::as_u64),
+        summary.get("undated").and_then(Value::as_u64),
+    ) else {
+        return false;
+    };
+    if years.len() > 5 || older > total || undated > total || (older > 0 && years.len() != 5) {
+        return false;
+    }
+    let mut previous = i64::MAX;
+    let mut sum = older + undated;
+    for entry in years {
+        let Some(entry) = entry.as_object() else {
+            return false;
+        };
+        let (Some(year), Some(count)) = (
+            entry.get("year").and_then(Value::as_i64),
+            entry.get("count").and_then(Value::as_u64),
+        ) else {
+            return false;
+        };
+        if entry.len() != 2 || !(-300_000..=300_000).contains(&year) || year >= previous
+            || count == 0 || count > total
+        {
+            return false;
+        }
+        previous = year;
+        sum += count;
+    }
+    sum == total
+}
+
+fn valid_sizes(value: Option<&Value>, total: u64) -> bool {
+    let Some(sizes) = value.and_then(Value::as_array) else {
+        return false;
+    };
+    if sizes.len() != 7 {
+        return false;
+    }
+    let mut sum = 0;
+    for size in sizes {
+        let Some(count) = size.as_u64() else {
+            return false;
+        };
+        if count > total {
+            return false;
+        }
+        sum += count;
+    }
+    sum == total
 }
 
 fn valid_actions(value: &Value) -> bool {
@@ -182,11 +238,18 @@ mod tests {
 
     #[test]
     fn summary_counts_are_bounded_and_match_total() {
-        let valid = json!({"image":1,"document":2,"audio":0,"other":0,"totalBytes":10});
+        let valid = json!({"image":1,"document":2,"audio":0,"other":0,"totalBytes":10,
+            "years":[{"year":2026,"count":2}],"olderYears":0,"undated":1,"sizes":[0,3,0,0,0,0,0]});
         assert!(valid_summary(&valid, Some(3)));
         assert!(!valid_summary(&valid, Some(2)));
         let mut invalid = valid.clone();
         invalid["totalBytes"] = json!(9_007_199_254_740_992_u64);
+        assert!(!valid_summary(&invalid, Some(3)));
+        invalid = valid.clone();
+        invalid["years"] = json!([{"year":2026,"count":1},{"year":2026,"count":1}]);
+        assert!(!valid_summary(&invalid, Some(3)));
+        invalid = valid.clone();
+        invalid["sizes"] = json!([0,2,0,0,0,0,0]);
         assert!(!valid_summary(&invalid, Some(3)));
         invalid = valid;
         invalid["path"] = json!("/private");
