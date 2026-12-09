@@ -6,13 +6,12 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { LazyStore } from "@tauri-apps/plugin-store";
 import { addFindingsBatch, createFindingsStats, insightGroups, type InsightMode } from "./findings-insights";
 import { formatDate, formatResultRowDate } from "./date-format";
-import { MAX_PRESETS, isSearchQueryWithinTokenLimit, isValidPresetContent, normalizeZoom, parsePresets, presetNameKey, type SearchPreset } from "./preferences";
+import { MAX_PRESETS, isSearchQueryWithinTokenLimit, isTheme, isValidPresetContent, normalizeZoom, parsePresets, presetNameKey, type SearchPreset, type Theme } from "./preferences";
 import { isSearchQueryWithinByteLimit } from "./search-query";
 import { validActionName } from "./file-action-names";
 import { formatExportLine } from "./export-lines";
 import { toggleAllResults } from "./result-selection";
 
-type Theme = "cyan" | "purple" | "green" | "orange";
 type SortMode = "name-asc" | "name-desc" | "size-desc" | "modified-desc";
 type MatchMode = "all" | "any";
 type FileKind = "image" | "document" | "audio" | "text";
@@ -214,10 +213,6 @@ function mergeSortedResults(existing: FileEntry[], incoming: FileEntry[], mode: 
   return merged;
 }
 
-function isTheme(value: string): value is Theme {
-  return value === "cyan" || value === "purple" || value === "green" || value === "orange";
-}
-
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "–";
   if (bytes < 1024) return `${bytes} B`;
@@ -347,10 +342,8 @@ async function appendQuickNote(note: string, createdAt: string): Promise<string>
 }
 
 async function loadTheme(): Promise<Theme | null> {
-  const value = await settings.get<string>("theme");
-  return value === "cyan" || value === "purple" || value === "green" || value === "orange"
-    ? value
-    : null;
+  const value = await settings.get<unknown>("theme");
+  return isTheme(value) ? value : null;
 }
 
 async function saveTheme(theme: Theme): Promise<void> {

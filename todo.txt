@@ -27,6 +27,8 @@
 
 [~] 2026-12-09 | P2 · #102 B | Die sechs dekorativen Symbole in der Seitenleiste sind aus dem zugänglichen Namen entfernt. Die Textbeschriftungen bleiben sichtbar und benennen dieselben Funktionen. Prüfungen für Tastatur, Fokus und Mobilzugang ergänzt. Integration nach Quality und Hardening.
 
+[~] 2026-12-09 | P2 · #36/#29 | Gespeichertes Farbschema und Schnellauswahl nutzen denselben Prüfer. Regression für alle vier Themes und ungültige Werte. Integration nach Quality und Hardening.
+
 # Abgeschlossen / eingefroren – 2026-10-06
 
 [x] Scanner-Sicherheitsgrenze – jeder eingereihte Ordner wird unmittelbar vor dem Öffnen erneut kanonisiert und gegen den freigegebenen Startordner geprüft; Symlink-Tausch-Test ergänzt.

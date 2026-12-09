@@ -1,7 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parsePresets, normalizeZoom, MAX_PRESETS, isSearchQueryWithinTokenLimit, isValidPresetContent, presetNameKey } from "../src/preferences.ts";
+import { parsePresets, normalizeZoom, MAX_PRESETS, isSearchQueryWithinTokenLimit, isTheme, isValidPresetContent, presetNameKey } from "../src/preferences.ts";
 import { isSearchQueryWithinByteLimit } from "../src/search-query.ts";
+
+test("stored theme and UI input accept the same four theme identifiers", () => {
+  for (const value of ["cyan", "purple", "green", "orange"]) {
+    assert.equal(isTheme(value), true);
+  }
+  for (const value of [null, undefined, "Cyan", "orange ", "unknown", 1, ["cyan"], { theme: "cyan" }]) {
+    assert.equal(isTheme(value), false);
+  }
+});
 
 test("templates accept only meaningful bounded search settings", () => {
   assert.deepEqual(parsePresets(null), []);
