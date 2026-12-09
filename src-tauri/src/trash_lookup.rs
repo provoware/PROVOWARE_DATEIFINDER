@@ -64,7 +64,7 @@ fn percent_decode(input: &[u8]) -> Option<Vec<u8>> {
     Some(decoded)
 }
 
-fn original_path(info: &[u8]) -> Option<Vec<u8>> {
+fn original_path(info: &[u8], topdir: Option<&Path>) -> Option<Vec<u8>> {
     let mut lines = info.split(|byte| *byte == b'\n');
     if lines.next()? != b"[Trash Info]" {
         return None;
@@ -81,7 +81,38 @@ fn original_path(info: &[u8]) -> Option<Vec<u8>> {
             path = Some(percent_decode(value)?);
         }
     }
-    path.filter(|value| value.starts_with(b"/"))
+    let value = path?;
+    if value.is_empty() {
+        return None;
+    }
+    let absolute = value.starts_with(b"/");
+    let components = if absolute { &value[1..] } else { &value[..] };
+    if components
+        .split(|byte| *byte == b'/')
+        .any(|part| part.is_empty() || part == b"." || part == b"..")
+    {
+        return None;
+    }
+    if absolute {
+        if let Some(topdir) = topdir {
+            let path = Path::new(std::ffi::OsStr::from_bytes(&value));
+            if !path.starts_with(topdir) || path == topdir {
+                return None;
+            }
+        }
+        return Some(value);
+    }
+    let topdir = topdir?;
+    if !topdir.is_absolute() {
+        return None;
+    }
+    Some(
+        topdir
+            .join(std::ffi::OsStr::from_bytes(&value))
+            .as_os_str()
+            .as_bytes()
+            .to_vec(),
+    )
 }
 
 fn same_inode(source: &Metadata, other: &Metadata) -> bool {
@@ -135,7 +166,7 @@ pub(crate) fn locate(trash: &Path, original: &Path, held: &File) -> Option<Candi
         let mut bytes = Vec::new();
         file.take(MAX_INFO_BYTES + 1).read_to_end(&mut bytes).ok()?;
         if bytes.len() as u64 > MAX_INFO_BYTES
-            || original_path(&bytes)?.as_slice() != original.as_os_str().as_bytes()
+            || original_path(&bytes, None)?.as_slice() != original.as_os_str().as_bytes()
             || found.is_some()
         {
             return None;
@@ -291,14 +322,40 @@ mod tests {
     fn original_path_preserves_bytes_and_rejects_ambiguous_metadata() {
         assert_eq!(
             original_path(
-                b"[Trash Info]\nPath=/tmp/a%20%FF%2B\nDeletionDate=2026-01-01T00:00:00\n"
+                b"[Trash Info]\nPath=/tmp/a%20%FF%2B\nDeletionDate=2026-01-01T00:00:00\n",
+                None,
             ),
             Some(b"/tmp/a \xff+".to_vec())
         );
-        assert!(original_path(b"[Trash Info]\nPath=/a\nPath=/b\n").is_none());
-        assert!(original_path(b"[Trash Info]\nPath=/a%00\n").is_none());
-        assert!(original_path(b"[Trash Info]\nPath=/a%Q1\n").is_none());
-        assert!(original_path(b"[Trash Info]\nPath=relative\n").is_none());
+        assert!(original_path(b"[Trash Info]\nPath=/a\nPath=/b\n", None).is_none());
+        assert!(original_path(b"[Trash Info]\nPath=/a%00\n", None).is_none());
+        assert!(original_path(b"[Trash Info]\nPath=/a%Q1\n", None).is_none());
+        assert!(original_path(b"[Trash Info]\nPath=relative\n", None).is_none());
+    }
+
+    #[test]
+    fn volume_metadata_rejects_escape_and_preserves_non_utf8() {
+        let top = Path::new("/media/volume");
+        assert_eq!(
+            original_path(b"[Trash Info]\nPath=folder/a%FF\n", Some(top)),
+            Some(b"/media/volume/folder/a\xff".to_vec())
+        );
+        assert_eq!(
+            original_path(b"[Trash Info]\nPath=/media/volume/a\n", Some(top)),
+            Some(b"/media/volume/a".to_vec())
+        );
+        for value in [
+            "folder/%2e%2e/a",
+            "../outside",
+            "/media/volume-other/a",
+            "/media/volume/../a",
+            "folder//a",
+            "%2Fetc/passwd",
+            "",
+        ] {
+            let info = format!("[Trash Info]\nPath={value}\n");
+            assert!(original_path(info.as_bytes(), Some(top)).is_none());
+        }
     }
 
     #[test]
