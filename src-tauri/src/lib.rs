@@ -1766,7 +1766,11 @@ async fn request_results_action(
     }
     let app = window.app_handle().clone();
     let page = relay_results_request(window, offset, None, Some(action)).await?;
-    if page.get("actionApplied").and_then(serde_json::Value::as_bool) == Some(true) {
+    if page
+        .get("actionApplied")
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
+    {
         if let Some(main) = app.get_webview_window("main") {
             let _ = main.unminimize();
             let _ = main.set_focus();
