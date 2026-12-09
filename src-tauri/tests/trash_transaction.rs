@@ -38,12 +38,7 @@ fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
-fn rename_noreplace(
-    from: &File,
-    name: &OsStr,
-    to: &File,
-    target: &OsStr,
-) -> io::Result<()> {
+fn rename_noreplace(from: &File, name: &OsStr, to: &File, target: &OsStr) -> io::Result<()> {
     let name = CString::new(name.as_bytes()).map_err(|_| invalid("invalid source name"))?;
     let target = CString::new(target.as_bytes()).map_err(|_| invalid("invalid target name"))?;
     // SAFETY: descriptors remain open and both C strings live through the syscall.
@@ -231,10 +226,7 @@ impl Transaction {
         after_rename()?;
         let staged = fs::symlink_metadata(fd_path(&self.stage).join("payload"))?;
         let held = self.source.metadata()?;
-        if self.parent_unchanged()
-            && same_file(&self.initial, &held)
-            && same_file(&held, &staged)
-        {
+        if self.parent_unchanged() && same_file(&self.initial, &held) && same_file(&held, &staged) {
             self.marker("10-staged")?;
             Ok(Outcome::Staged)
         } else {
@@ -278,7 +270,10 @@ fn correct_source_is_staged_and_reversible() {
     let tx = Transaction::prepare(&original).unwrap();
     assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
     assert!(!original.exists());
-    assert_eq!(fs::read(tx.stage_path.join("payload")).unwrap(), b"original");
+    assert_eq!(
+        fs::read(tx.stage_path.join("payload")).unwrap(),
+        b"original"
+    );
     assert!(tx.stage_path.join("10-staged").is_file());
     assert_eq!(tx.rollback().unwrap(), Outcome::RolledBack);
     assert_eq!(fs::read(&original).unwrap(), b"original");
@@ -313,7 +308,10 @@ fn rollback_collision_preserves_payload_and_destination() {
     fs::write(&original, b"new destination").unwrap();
     assert_eq!(tx.rollback().unwrap(), Outcome::Conflict);
     assert_eq!(fs::read(&original).unwrap(), b"new destination");
-    assert_eq!(fs::read(tx.stage_path.join("payload")).unwrap(), b"original");
+    assert_eq!(
+        fs::read(tx.stage_path.join("payload")).unwrap(),
+        b"original"
+    );
     assert!(tx.stage_path.join("30-conflict").is_file());
 }
 
@@ -322,7 +320,9 @@ fn interruption_before_result_marker_preserves_intent_and_payload() {
     let (_dir, original) = fixture();
     let tx = Transaction::prepare(&original).unwrap();
     let stage = tx.stage_path.clone();
-    assert!(tx.stage(|| {}, || Err(invalid("injected interruption"))).is_err());
+    assert!(tx
+        .stage(|| {}, || Err(invalid("injected interruption")))
+        .is_err());
     drop(tx);
     let intent: serde_json::Value =
         serde_json::from_slice(&fs::read(stage.join("00-intent.json")).unwrap()).unwrap();
