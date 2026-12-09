@@ -126,7 +126,7 @@ pub(crate) fn trash_one(
         let cancellable = gio::Cancellable::new();
         let monitor = cancellable.clone();
         let (done, receiver) = mpsc::channel::<()>();
-        let result = thread::scope(|scope| {
+        thread::scope(|scope| {
             let watcher = scope.spawn(move || {
                 let started = Instant::now();
                 loop {
@@ -153,8 +153,7 @@ pub(crate) fn trash_one(
             let _ = done.send(());
             let _ = watcher.join();
             result
-        });
-        result
+        })
     })
 }
 
@@ -213,6 +212,7 @@ mod tests {
         let session = "native-trash-roundtrip";
         let journal = TrashJournal::prepare(&app_data, session, &root, &file, &identity).unwrap();
         assert!(journal.matches_source_anchor(held.anchor()));
+        assert!(!journal.matches_source_anchor("invalid-anchor"));
         trash_one(&root, &file, &identity, &cancelled, &held).unwrap();
         let candidate = trash_lookup::locate(&trash, &file, held.file()).unwrap();
         let trashed_file = candidate.path.clone();
