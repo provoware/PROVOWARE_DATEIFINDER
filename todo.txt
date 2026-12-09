@@ -15,7 +15,7 @@
 
 [P2] Preview-Thumbnail-Pipeline – Vorschau zeigt derzeit Metadaten, aber keine echten Bild-/Dateivorschauen – separat und erst nach neuem Freigabeauftrag bearbeiten.
 
-[~] 2026-12-09 | P2 · #102 A | Kompakte Trefferzeilen: Dateiname 11 → 12 CSS-Pixel und eine definierte Zeilenhöhe für den Text. Bei breitem Fenster weiterhin 13 px. Regression prüft Größen, vier Themes, Fokus und das Scrollen virtualisierter Treffer. Vorher/Nachher in vier Fenstergrößen und bei 200 % Pixeldichte geprüft. Der lokale 768×512-Fixturnachweis ändert 647 Pixel, alle im Dateinamensbereich. Die Cyan-Referenz ist aus PR-Quality 48203738964, Artefakt 16236902970, erneuert. Integration nach erneuter Quality und Hardening.
+[x] 2026-12-09 | P2 · #102 A | Kompakte Trefferzeilen: Dateiname 11 → 12 CSS-Pixel und eine definierte Zeilenhöhe für den Text. Bei breitem Fenster weiterhin 13 px. Regression prüft Größen, vier Themes, Fokus und das Scrollen virtualisierter Treffer. Vorher/Nachher in vier Fenstergrößen und bei 200 % Pixeldichte geprüft. Der lokale 768×512-Fixturnachweis ändert 647 Pixel, alle im Dateinamensbereich. Die Cyan-Referenz ist aus PR-Quality 48203738964, Artefakt 16236902970, erneuert. In #112 (`d2f59c5`) integriert. Quality 48204260015, Hardening 48204260536 und Push-Quality 48204685847 erfolgreich.
 
 [P2] Fehlerzustände für gelöschte/gesperrte Dateien – Dateiaktionen behandeln nicht jeden nachträglichen Dateizustand gleich detailliert – eigene Fehlerfall-Abnahme ergänzen.
 
@@ -24,6 +24,8 @@
 [P3] Mobile – echte mobile Dateiquellen, Android-/iOS-Abnahme und plattformübergreifende Vertragstests bleiben separate Folgearbeiten.
 
 [x] 2026-12-09 | P0 · #36/#20 | Cache-Upgrade über #111 (`84f2521`) integriert. Der historische Hardening-Fehler lag am Quelltest mit dem alten v5-Commit. Quality 48202661832, Hardening 48202661907 und Push-Quality 48203166621 erfolgreich.
+
+[~] 2026-12-09 | P2 · #102 B | Die sechs dekorativen Symbole in der Seitenleiste sind aus dem zugänglichen Namen entfernt. Die Textbeschriftungen bleiben sichtbar und benennen dieselben Funktionen. Prüfungen für Tastatur, Fokus und Mobilzugang ergänzt. Integration nach Quality und Hardening.
 
 [~] 2026-12-09 | P2 · #36/#29 | Gespeichertes Farbschema und Schnellauswahl nutzen denselben Prüfer. Regression für alle vier Themes und ungültige Werte. Integration nach Quality und Hardening.
 

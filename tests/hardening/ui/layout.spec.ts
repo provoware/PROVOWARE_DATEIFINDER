@@ -594,6 +594,24 @@ test("file types and any-word matching are forwarded before the scan", async ({ 
   await expect(page.locator("#metric-filter")).toHaveText("Bilder, Audio");
 });
 
+test("sidebar buttons expose text labels without decorative icon characters", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto("/");
+  const navigation = page.getByRole("complementary", { name: "Hauptnavigation" });
+  await expect(navigation.getByRole("button", { name: "Suche Dateien finden", exact: true })).toBeVisible();
+  await expect(navigation.getByRole("button", { name: "Favoriten folgt in V0.2", exact: true })).toBeDisabled();
+  const settings = navigation.getByRole("button", { name: "Einstellungen Anzeige & Suche", exact: true });
+  await settings.focus();
+  await expect(settings).toBeFocused();
+  await settings.press("Enter");
+  await expect(page.locator("#settings-dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(settings).toBeFocused();
+  await page.setViewportSize({ width: 640, height: 480 });
+  await expect(navigation).toBeHidden();
+  await expect(page.getByRole("button", { name: "Einstellungen öffnen", exact: true })).toBeVisible();
+});
+
 test("header settings open and search preferences can be adjusted", async ({ page }) => {
   await page.goto("/");
   await page.locator("#settings-button").click();
