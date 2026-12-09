@@ -15,13 +15,15 @@
 
 [P2] Preview-Thumbnail-Pipeline – Vorschau zeigt derzeit Metadaten, aber keine echten Bild-/Dateivorschauen – separat und erst nach neuem Freigabeauftrag bearbeiten.
 
+[~] 2026-12-09 | P2 · #102 A | Kompakte Trefferzeilen: Dateiname 11 → 12 CSS-Pixel und eine definierte Zeilenhöhe für den Text. Bei breitem Fenster weiterhin 13 px. Regression prüft Größen, vier Themes, Fokus und das Scrollen virtualisierter Treffer. Integration nach Quality und Hardening.
+
 [P2] Fehlerzustände für gelöschte/gesperrte Dateien – Dateiaktionen behandeln nicht jeden nachträglichen Dateizustand gleich detailliert – eigene Fehlerfall-Abnahme ergänzen.
 
 [P2] Release-Metadaten – Produktversion 0.1.1 ist in npm, Cargo und Tauri synchronisiert. Die Lizenzentscheidung bleibt ausdrücklich offen und ist nicht Teil dieses Wartungsschnitts.
 
 [P3] Mobile – echte mobile Dateiquellen, Android-/iOS-Abnahme und plattformübergreifende Vertragstests bleiben separate Folgearbeiten.
 
-[~] 2026-12-09 | P0 · #36/#20 | Altes Cache-Upgrade auf aktuellem main wiederholt. Der Hardening-Fehler lag am Quelltest mit dem bisherigen v5-Commit. Beide Workflows und Quellvertrag gemeinsam auf v6.1.0 aktualisiert. Abschluss nach erfolgreicher GitHub-CI und Push-Quality.
+[x] 2026-12-09 | P0 · #36/#20 | Cache-Upgrade über #111 (`84f2521`) integriert. Der historische Hardening-Fehler lag am Quelltest mit dem alten v5-Commit. Quality 48202661832, Hardening 48202661907 und Push-Quality 48203166621 erfolgreich.
 
 # Abgeschlossen / eingefroren – 2026-10-06
 
