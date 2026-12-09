@@ -279,14 +279,10 @@ mod tests {
         drop(journal);
         let before = fs::read(&record_path).unwrap();
         let cancelled = std::sync::atomic::AtomicBool::new(false);
-        assert!(TrashJournal::recover(
-            root,
-            "action-crash",
-            root,
-            &root.join("Trash"),
-            &cancelled,
-        )
-        .is_err());
+        assert!(
+            TrashJournal::recover(root, "action-crash", root, &root.join("Trash"), &cancelled,)
+                .is_err()
+        );
         assert_eq!(fs::read(&path).unwrap(), b"original");
         assert_eq!(fs::read(&record_path).unwrap(), before);
         assert!(TrashJournal::prepare(root, "action-crash", root, &path, "id").is_err());
@@ -300,14 +296,9 @@ mod tests {
         let journal = TrashJournal::prepare(root, "action-linked", root, &path, "id").unwrap();
         fs::hard_link(&journal.record_path, root.join("alias")).unwrap();
         let cancelled = std::sync::atomic::AtomicBool::new(false);
-        let error = TrashJournal::recover(
-            root,
-            "action-linked",
-            root,
-            &root.join("Trash"),
-            &cancelled,
-        )
-        .unwrap_err();
+        let error =
+            TrashJournal::recover(root, "action-linked", root, &root.join("Trash"), &cancelled)
+                .unwrap_err();
         assert!(error.contains("nicht vertrauenswürdig"));
     }
 
