@@ -93,7 +93,14 @@ impl TrashJournal {
             .open(&record_path)
             .map_err(|error| error.to_string())?;
         let metadata = file.metadata().map_err(|error| error.to_string())?;
-        if !metadata.is_file() || metadata.mode() & 0o077 != 0 || metadata.len() > 65536 {
+        // SAFETY: geteuid has no arguments or memory access requirements.
+        let uid = unsafe { libc::geteuid() };
+        if !metadata.is_file()
+            || metadata.uid() != uid
+            || metadata.nlink() != 1
+            || metadata.mode() & 0o077 != 0
+            || metadata.len() > 65536
+        {
             return Err("Wiederherstellungsjournal ist nicht vertrauenswürdig.".into());
         }
         let mut bytes = Vec::new();
@@ -189,7 +196,13 @@ impl TrashJournal {
         serde_json::to_writer(&mut file, &self.record)?;
         file.write_all(b"\n")?;
         file.sync_all()?;
-        File::open(&self.directory)?.sync_all()
+        File::open(&self.directory)?.sync_all()?;
+        // Persist the journal directory entry as well as the intent itself.
+        // Otherwise a newly created journal directory can disappear after a crash.
+        let parent = self.directory.parent().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "Journal-Elternordner fehlt")
+        })?;
+        File::open(parent)?.sync_all()
     }
 
     pub(crate) fn finish(
@@ -253,6 +266,40 @@ mod tests {
             serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
         assert_eq!(after["status"], "trashed_unresolved");
         assert_eq!(after["sourceIdentity"], "identity");
+    }
+
+    #[test]
+    fn pending_intent_after_interruption_never_authorizes_restore() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let path = root.join("source");
+        fs::write(&path, b"original").unwrap();
+        let journal = TrashJournal::prepare(root, "action-crash", root, &path, "id").unwrap();
+        let record_path = journal.record_path.clone();
+        drop(journal);
+        let before = fs::read(&record_path).unwrap();
+        let cancelled = std::sync::atomic::AtomicBool::new(false);
+        assert!(
+            TrashJournal::recover(root, "action-crash", root, &root.join("Trash"), &cancelled,)
+                .is_err()
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"original");
+        assert_eq!(fs::read(&record_path).unwrap(), before);
+        assert!(TrashJournal::prepare(root, "action-crash", root, &path, "id").is_err());
+    }
+
+    #[test]
+    fn hardlinked_journal_is_rejected() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let path = root.join("source");
+        let journal = TrashJournal::prepare(root, "action-linked", root, &path, "id").unwrap();
+        fs::hard_link(&journal.record_path, root.join("alias")).unwrap();
+        let cancelled = std::sync::atomic::AtomicBool::new(false);
+        let error =
+            TrashJournal::recover(root, "action-linked", root, &root.join("Trash"), &cancelled)
+                .unwrap_err();
+        assert!(error.contains("nicht vertrauenswürdig"));
     }
 
     #[test]

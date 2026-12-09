@@ -283,3 +283,9 @@ REQUIRES: Abschluss des eingefrorenen PR-Plans #99/#103; Hardening 48097494958 s
 [~] 09.12.2026 · #36/#28 und NI-20261208-06: Sortieren und Zusammenführen der Treffer vollständig aus der UI in `result-sort.ts` verlagert. Regression prüft beide Richtungen der Namen-/Größen-/Ordneranzahl-Sortierung, natürliche Namen, veränderte Ordnerrangfolge bei neuem Batch und unveränderte Eingabelisten. GitHub-Prüfung am neuen Stand erforderlich.
 
 [~] 09.12.2026 · P2 · Verschwundene und gesperrte Treffer: Dateiaktion und Pfadprüfung zeigen getrennte Hinweise für fehlende Datei und verweigerten Zugriff. Zwei Rust-Regressionen für eine nach der Vorprüfung entfernte Testquelle ohne temporäre Zieldatei und für die Zugriffsmeldung ergänzt. Ein tatsächlicher Zugriffstest mit nicht privilegiertem Benutzer gehört weiter zur Plattformabnahme.
+
+
+[~] P0 Release-Hardening – RC-01 bis RC-03 (09.12.2026)
+- RC-01: Native GIO-Papierkorb bleibt ohne Löschfallback; automatische Zuordnung/Wiederherstellung derzeit nur für den Benutzerpapierkorb, nicht für externe Datenträger. Datenträgertests offen.
+- RC-02: Pfadbasierter GIO-Aufruf besitzt ein verbleibendes TOCTOU-Fenster nach Identitätsprüfung. Keine automatische Wiederholung; atomare Lösung und native Negativtests bleiben Release-Blocker.
+- RC-03: Journal-Intent synchronisiert zusätzlich den Elternordner des Journalverzeichnisses; Recovery lehnt fremde Eigentümer und mehrfach verlinkte Records ab. Neue isolierte Tests für unterbrochenen Intent und Hardlink. Ein pending-Record autorisiert bewusst keine automatische Wiederherstellung. Physische Crash-/Stromausfalltests und Recovery-UX bleiben offen. CI auf finalem PR-HEAD erforderlich; kein Release-PASS.
