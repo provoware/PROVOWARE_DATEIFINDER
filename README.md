@@ -466,3 +466,7 @@ NI-20261208-02/07: Aktionsfreigabe aus 5d0a1a4 übernommen und an native Broker-
 09.12.2026 · NI-20261208-02: Diagrammfilter über klickbare Legendenbuttons mit Tastaturbedienung an paginierte Nur-Lese-Projektion aller bis zu 20.000 Treffer angeschlossen (isolierter Draft auf 8397b1f). Sessiongebundener Typ-/Jahr-/Größenfilter, feste Ältere-Grenze; Hauptstatistik bleibt global, Anzeige gefiltert/gesamt; Wechsel der Suchsession verwirft Filter. Keine neue IPC-Berechtigung, bestehender read-only Seitenbefehl erhält streng begrenzten optionalen Filter. Gefilterte Seiten verwenden getrennte filter:-Session (nicht gültig für Auswahl/Aktionsresolver); UI und Broker sperren Dateiaktionen, bis Filter zurückgesetzt wird. Auswahl im Hauptfenster unverändert. Browser-/Rust-Negativtest ergänzt; erneute CI, native Mehrfensterprüfung und Ordnergruppen-UI offen. REQUIRES grüne Vorgängerpatches c9134b4 und 8397b1f; kein Main-Merge.
 
 09.12.2026 · NI-20261208-02: Filteranbindung ce2c846 auf korrigierten Modellstand f8814b4 übertragen. Beide Formatkorrekturen und Dokumentationshistorie erhalten. Vorgänger-Gates und eigene CI erforderlich.
+
+09.12.2026 · NI-20261208-02: Diagrammsegmente zusätzlich per Maus klickbar, gleiches Filterverhalten wie tastaturbedienbare Legendenbuttons; Tooltip mit Gruppenzahl, kein eigener Tabstopp. Browser-Test um Segmentklick ergänzt. Eigene CI und native Prüfung offen.
+
+09.12.2026 · NI-20261208-02: Segmentklick 793b84c auf korrigierten Filterstand 9a35841 übertragen; Vorgängergates und eigene CI erforderlich.
