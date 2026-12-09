@@ -220,6 +220,36 @@ async function installSearchAdapter(
   }, options);
 }
 
+test("result names stay readable without changing virtual row height", async ({ page }) => {
+  await installSearchAdapter(page, { itemCount: 80 });
+  await page.goto("/");
+  await page.locator("#choose-source-nav").click();
+  await page.locator("#query-input").fill("rechnung");
+  await page.locator("#search-button").click();
+  await expect(page.locator("#status-title")).toHaveText("80 Dateien gefunden");
+
+  const firstRow = page.locator(".result-row").first();
+  const name = firstRow.locator(".file-name");
+  for (const [width, height, fontSize, rowHeight] of [
+    [640, 480, "12px", "50px"],
+    [768, 512, "12px", "40px"],
+    [800, 600, "12px", "40px"],
+    [1366, 768, "13px", "52px"],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(name).toHaveCSS("font-size", fontSize);
+    await expect(firstRow).toHaveCSS("height", rowHeight);
+  }
+  for (const theme of themes) {
+    await page.locator("#theme-select").selectOption(theme);
+    await expect(name).toHaveCSS("font-size", "13px");
+  }
+  await firstRow.focus();
+  await expect(firstRow).toBeFocused();
+  await page.locator("#results-list").evaluate(list => { list.scrollTop = list.scrollHeight; });
+  await expect(page.getByText("rechnung-2025-79.pdf", { exact: true })).toBeVisible();
+});
+
 test("interactive search uses the injected platform contract and handles events", async ({ page }) => {
   await installSearchAdapter(page);
   await page.goto("/");
