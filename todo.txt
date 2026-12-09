@@ -15,7 +15,7 @@
 
 [P2] Preview-Thumbnail-Pipeline – Vorschau zeigt derzeit Metadaten, aber keine echten Bild-/Dateivorschauen – separat und erst nach neuem Freigabeauftrag bearbeiten.
 
-[~] 2026-12-09 | P2 · #102 A | Kompakte Trefferzeilen: Dateiname 11 → 12 CSS-Pixel und eine definierte Zeilenhöhe für den Text. Bei breitem Fenster weiterhin 13 px. Regression prüft Größen, vier Themes, Fokus und das Scrollen virtualisierter Treffer. Integration nach Quality und Hardening.
+[~] 2026-12-09 | P2 · #102 A | Kompakte Trefferzeilen: Dateiname 11 → 12 CSS-Pixel und eine definierte Zeilenhöhe für den Text. Bei breitem Fenster weiterhin 13 px. Regression prüft Größen, vier Themes, Fokus und das Scrollen virtualisierter Treffer. Vorher/Nachher in vier Fenstergrößen und bei 200 % Pixeldichte geprüft. Der lokale 768×512-Fixturnachweis ändert 647 Pixel, alle im Dateinamensbereich. Die Cyan-Referenz ist aus PR-Quality 48203738964, Artefakt 16236902970, erneuert. Integration nach erneuter Quality und Hardening.
 
 [P2] Fehlerzustände für gelöschte/gesperrte Dateien – Dateiaktionen behandeln nicht jeden nachträglichen Dateizustand gleich detailliert – eigene Fehlerfall-Abnahme ergänzen.
 

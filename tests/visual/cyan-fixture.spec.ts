@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 
-const APPROVED_CYAN_FIXTURE_SHA256 = "cbc76211e6e5e06840232c65f06234561e9c4a5644a57bc1d85123691a3f6019";
+// PR #112, Quality 48203738964: reviewed typography change limited to result filenames.
+const APPROVED_CYAN_FIXTURE_SHA256 = "26ca41c50c9db6fb951029aca2d8c88e870de604cfd19f0b406fe3e3535aa137";
 
 test("cyan fixture renders stable 768x512 reference", async ({ page }, testInfo) => {
   expect(page.viewportSize()).toEqual({ width: 768, height: 512 });
