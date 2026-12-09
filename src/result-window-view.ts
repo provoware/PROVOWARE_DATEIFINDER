@@ -3,18 +3,21 @@ import { formatResultRowDate } from "./date-format";
 import { RESULT_WINDOW_PAGE_SIZE, RESULT_WINDOW_MAX_RESULTS, type ResultWindowPage } from "./result-window-page";
 
 import type { ResultWindowSelection } from "./result-window-selection";
+import type { DetachedAction, DetachedActionIntent, DetachedActionAvailability } from "./result-window-action";
 
 type Page = Extract<ResultWindowPage, { status: "ok" }> & {
   theme: "cyan" | "purple" | "green" | "orange"; selectionApplied: boolean | null;
+  actionApplied: boolean | null; actions: DetachedActionAvailability;
 };
-type Request = (offset: number, selection?: ResultWindowSelection) => Promise<unknown>;
+type Request = (offset: number, selection?: ResultWindowSelection, action?: DetachedActionIntent) => Promise<unknown>;
 declare global {
   interface Window { __DATEIFINDER_RESULTS_TEST_REQUEST__?: Request }
 }
 const request: Request = (import.meta.env.MODE === "test" && window.__DATEIFINDER_RESULTS_TEST_REQUEST__)
-  || ((offset, selection) => selection
-    ? invoke("request_results_selection", { offset, selection })
-    : invoke("request_results_page", { offset }));
+  || ((offset, selection, action) => action
+    ? invoke("request_results_action", { offset, action })
+    : selection ? invoke("request_results_selection", { offset, selection })
+      : invoke("request_results_page", { offset }));
 function byId<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
   if (!node) throw new Error("Missing results element: " + id);
@@ -25,6 +28,9 @@ const ui = {
   rows: byId("detached-rows"), prev: byId<HTMLButtonElement>("detached-prev"),
   next: byId<HTMLButtonElement>("detached-next"), refresh: byId<HTMLButtonElement>("detached-refresh"),
 };
+const actionButtons = { copy: byId<HTMLButtonElement>("detached-copy"), move: byId<HTMLButtonElement>("detached-move"), zip: byId<HTMLButtonElement>("detached-zip"), trash: byId<HTMLButtonElement>("detached-trash") };
+const actionKinds: DetachedAction[] = ["copy", "move", "zip", "trash"];
+const selectedCount = byId("detached-selected");
 function validPage(value: unknown): value is Page {
   if (!value || typeof value !== "object") return false;
   const p = value as Page;
@@ -36,6 +42,9 @@ function validPage(value: unknown): value is Page {
     || p.nextOffset !== (p.offset + p.rows.length < p.total ? p.offset + p.rows.length : null)
     || typeof p.searching !== "boolean" || typeof p.limitReached !== "boolean"
     || (p.selectionApplied !== null && typeof p.selectionApplied !== "boolean")
+    || (p.actionApplied !== null && typeof p.actionApplied !== "boolean")
+    || !p.actions || !integer(p.actions.selectedCount, RESULT_WINDOW_MAX_RESULTS)
+    || actionKinds.some(kind => typeof p.actions[kind] !== "boolean")
     || !["cyan", "purple", "green", "orange"].includes(p.theme)) return false;
   return p.rows.every((row, i) => row && row.index === p.offset + i
     && typeof row.name === "string" && row.name.length <= 256
@@ -67,6 +76,7 @@ function controls(): void {
   ui.prev.disabled = busy || !current || current.offset === 0;
   ui.next.disabled = busy || !current || current.nextOffset === null;
   ui.refresh.disabled = busy;
+  for (const kind of actionKinds) actionButtons[kind].disabled = busy || !current?.actions[kind];
   for (const checkbox of ui.rows.querySelectorAll<HTMLInputElement>("input[type=checkbox]")) checkbox.disabled = busy;
 }
 function render(page: Page): void {
@@ -74,12 +84,17 @@ function render(page: Page): void {
   current = page;
   document.body.dataset.theme = page.theme;
   ui.count.textContent = number.format(page.total) + " Treffer";
+  selectedCount.textContent = number.format(page.actions.selectedCount) + " ausgewählt";
   ui.range.textContent = page.rows.length ? number.format(page.offset + 1) + "–" + number.format(page.offset + page.rows.length) : "Keine Treffer";
   ui.status.dataset.error = "false";
   ui.status.textContent = page.searching ? "Suche läuft · Teilergebnisse" : page.limitReached ? "Treffergrenze erreicht · Liste unvollständig" : "Verbunden · Auswahl synchronisiert";
   if (page.selectionApplied === false) {
     ui.status.dataset.error = "true";
     ui.status.textContent = "Auswahl nicht übernommen · Trefferliste wurde geändert oder ist beschäftigt. Bitte erneut wählen.";
+  }
+  if (page.actionApplied !== null) {
+    ui.status.dataset.error = String(!page.actionApplied);
+    ui.status.textContent = page.actionApplied ? "Bestätigung im Hauptfenster geöffnet" : "Aktion nicht verfügbar · Auswahl oder Hauptfenster prüfen";
   }
   if (previous?.session === page.session && previous.revision === page.revision && previous.offset === page.offset && previous.theme === page.theme) return;
   const fragment = document.createDocumentFragment();
@@ -112,13 +127,13 @@ function schedule(): void {
   window.clearTimeout(timer);
   if (!stopped && !document.hidden) timer = window.setTimeout(() => { void refresh(current?.offset ?? 0); }, current?.searching ? 1000 : 2500);
 }
-async function refresh(offset: number, selection?: ResultWindowSelection): Promise<void> {
+async function refresh(offset: number, selection?: ResultWindowSelection, action?: DetachedActionIntent): Promise<void> {
   if (busy || stopped || document.hidden) return;
   window.clearTimeout(timer);
   busy = true;
   controls();
   try {
-    let result = await request(offset, selection);
+    let result = await request(offset, selection, action);
     if (!validPage(result)) throw new Error("Ungültige Trefferantwort");
     if (current && result.session !== current.session && result.offset !== 0) {
       result = await request(0);
@@ -129,6 +144,7 @@ async function refresh(offset: number, selection?: ResultWindowSelection): Promi
     current = null;
     ui.rows.replaceChildren();
     ui.count.textContent = "–";
+    selectedCount.textContent = "– ausgewählt";
     ui.range.textContent = "Keine Seite";
     ui.status.dataset.error = "true";
     ui.status.textContent = "Verbindung unterbrochen · Hauptfenster prüfen";
@@ -138,6 +154,10 @@ async function refresh(offset: number, selection?: ResultWindowSelection): Promi
     schedule();
   }
 }
+for (const kind of actionKinds) actionButtons[kind].addEventListener("click", () => {
+  const page = current;
+  if (page?.actions[kind] && !busy) void refresh(page.offset, undefined, { session: page.session, revision: page.revision, action: kind });
+});
 ui.prev.addEventListener("click", () => { void refresh(Math.max(0, (current?.offset ?? 0) - RESULT_WINDOW_PAGE_SIZE)); });
 ui.next.addEventListener("click", () => { if (current?.nextOffset != null) void refresh(current.nextOffset); });
 ui.refresh.addEventListener("click", () => { void refresh(current?.offset ?? 0); });

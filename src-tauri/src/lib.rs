@@ -1706,12 +1706,21 @@ struct ResultsSelection {
     selected: bool,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ResultsActionIntent {
+    session: String,
+    revision: u64,
+    action: String,
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ResultsPageRequest {
     request_id: u32,
     offset: u32,
     selection: Option<ResultsSelection>,
+    action: Option<ResultsActionIntent>,
 }
 
 #[tauri::command]
@@ -1719,7 +1728,7 @@ async fn request_results_page(
     window: tauri::WebviewWindow,
     offset: u32,
 ) -> Result<serde_json::Value, String> {
-    relay_results_request(window, offset, None).await
+    relay_results_request(window, offset, None, None).await
 }
 
 #[tauri::command]
@@ -1738,13 +1747,39 @@ async fn request_results_selection(
     {
         return Err("Ungültige Trefferauswahl.".into());
     }
-    relay_results_request(window, offset, Some(selection)).await
+    relay_results_request(window, offset, Some(selection), None).await
+}
+
+#[tauri::command]
+async fn request_results_action(
+    window: tauri::WebviewWindow,
+    offset: u32,
+    action: ResultsActionIntent,
+) -> Result<serde_json::Value, String> {
+    if action.session.is_empty()
+        || action.session.len() > 128
+        || action.revision > 9_007_199_254_740_991
+        || !matches!(action.action.as_str(), "copy" | "move" | "zip" | "trash")
+        || !offset.is_multiple_of(64)
+    {
+        return Err("Ungültige Aktionsanfrage.".into());
+    }
+    let app = window.app_handle().clone();
+    let page = relay_results_request(window, offset, None, Some(action)).await?;
+    if page.get("actionApplied").and_then(serde_json::Value::as_bool) == Some(true) {
+        if let Some(main) = app.get_webview_window("main") {
+            let _ = main.unminimize();
+            let _ = main.set_focus();
+        }
+    }
+    Ok(page)
 }
 
 async fn relay_results_request(
     window: tauri::WebviewWindow,
     offset: u32,
     selection: Option<ResultsSelection>,
+    action: Option<ResultsActionIntent>,
 ) -> Result<serde_json::Value, String> {
     if window.label() != "results" || offset > 20_000 {
         return Err("Ungültige Trefferanfrage.".into());
@@ -1758,6 +1793,7 @@ async fn relay_results_request(
             request_id: id,
             offset,
             selection,
+            action,
         },
     ) {
         app.state::<results_broker::ResultsBroker>().clear(id);
@@ -1825,6 +1861,7 @@ pub fn run() {
             open_results_window,
             request_results_page,
             request_results_selection,
+            request_results_action,
             respond_results_page,
         ])
         .on_window_event(|window, event| {

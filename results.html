@@ -20,6 +20,13 @@
         <button id="detached-next" type="button" disabled>Weiter ›</button>
         <button id="detached-refresh" type="button">↻ Aktualisieren</button>
       </nav>
+      <nav class="detached-controls detached-actions" aria-label="Dateiaktionen">
+        <span id="detached-selected">0 ausgewählt</span>
+        <button id="detached-copy" type="button" disabled>Kopieren</button>
+        <button id="detached-move" type="button" disabled>Verschieben</button>
+        <button id="detached-zip" type="button" disabled>Als ZIP</button>
+        <button id="detached-trash" type="button" disabled>Papierkorb</button>
+      </nav>
       <p class="detached-results-status" id="detached-status" role="status">Noch nicht verbunden</p>
       <div class="detached-table-scroll" tabindex="0" role="region" aria-label="Gefundene Dateien">
         <table class="detached-table">
@@ -27,7 +34,7 @@
           <tbody id="detached-rows"></tbody>
         </table>
       </div>
-      <footer class="detached-footer">Auswahl synchronisiert · Dateioperationen erfolgen im Hauptfenster.</footer>
+      <footer class="detached-footer">Auswahl synchronisiert · Dateiaktionen und Wiederherstellung im Hauptfenster bestätigen.</footer>
     </main>
     <script type="module" src="/src/result-window-view.ts"></script>
   </body>

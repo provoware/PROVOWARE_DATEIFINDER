@@ -63,6 +63,8 @@ fn valid_page(page: &Value) -> bool {
         "rows",
         "theme",
         "selectionApplied",
+        "actionApplied",
+        "actions",
     ];
     let row_keys = [
         "index",
@@ -110,6 +112,10 @@ fn valid_page(page: &Value) -> bool {
         && object
             .get("selectionApplied")
             .is_some_and(|v| v.is_null() || v.is_boolean())
+        && object
+            .get("actionApplied")
+            .is_some_and(|v| v.is_null() || v.is_boolean())
+        && object.get("actions").is_some_and(valid_actions)
         && rows.len() <= 64
         && rows.iter().all(|row| {
             row.as_object().is_some_and(|r| {
@@ -121,6 +127,20 @@ fn valid_page(page: &Value) -> bool {
         && serde_json::to_vec(page).is_ok_and(|bytes| bytes.len() <= MAX_PAGE_BYTES)
 }
 
+fn valid_actions(value: &Value) -> bool {
+    let Some(actions) = value.as_object() else {
+        return false;
+    };
+    actions.len() == 5
+        && actions
+            .get("selectedCount")
+            .and_then(Value::as_u64)
+            .is_some_and(|n| n <= 20_000)
+        && ["copy", "move", "zip", "trash"]
+            .iter()
+            .all(|key| actions.get(*key).is_some_and(Value::is_boolean))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,7 +148,8 @@ mod tests {
 
     fn page() -> Value {
         json!({"status":"ok","session":"test","revision":0,"offset":0,"total":0,
-            "nextOffset":null,"searching":false,"limitReached":false,"rows":[],"theme":"cyan","selectionApplied":null})
+            "nextOffset":null,"searching":false,"limitReached":false,"rows":[],"theme":"cyan","selectionApplied":null,"actionApplied":null,
+            "actions":{"selectedCount":0,"copy":false,"move":false,"zip":false,"trash":false}})
     }
 
     #[test]

@@ -6,7 +6,8 @@ test("detached results page displays bounded read-only rows and navigation", asy
       const total = 130;
       const end = Math.min(total, offset + 64);
       return { status: "ok", session: "test", revision: 1, offset, total,
-        nextOffset: end < total ? end : null, searching: false, limitReached: true, theme: "purple", selectionApplied: null,
+        nextOffset: end < total ? end : null, searching: false, limitReached: true, theme: "purple", selectionApplied: null, actionApplied: null,
+        actions: { selectedCount: 1, copy: true, move: true, zip: true, trash: false },
         rows: Array.from({ length: end - offset }, (_, i) => ({
           index: offset + i, name: "Datei " + (offset + i), path: "/fixture/<img src=x>",
           nameTruncated: false, pathTruncated: false, kind: "text", sizeBytes: 1024,
@@ -43,7 +44,8 @@ test("detached selection is versioned, acknowledged, and rejects stale coordinat
         if (selectionApplied) { selected = selection.selected; revision++; }
       }
       return { status: "ok", session: "test", revision, offset: 0, total: 1, nextOffset: null,
-        searching: false, limitReached: false, theme: "cyan", selectionApplied,
+        searching: false, limitReached: false, theme: "cyan", selectionApplied, actionApplied: null,
+        actions: { selectedCount: selected ? 1 : 0, copy: selected, move: selected, zip: selected, trash: selected },
         rows: [{ index: 0, name: "Datei", path: "/fixture/datei", nameTruncated: false,
           pathTruncated: false, kind: "text", sizeBytes: 1, modifiedAt: null, selected, previewed: selected }] };
     }, __advanceResultsRevision__: () => { revision++; } });
@@ -59,4 +61,26 @@ test("detached selection is versioned, acknowledged, and rejects stale coordinat
   await expect(checkbox).toBeChecked();
   await checkbox.click();
   await expect(checkbox).not.toBeChecked();
+});
+
+
+test("detached action sends only a versioned dialog intent", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window, { __DATEIFINDER_RESULTS_TEST_REQUEST__: async (_offset: number, _selection: unknown, action: unknown) => {
+      if (action) Object.assign(window, { __lastDetachedAction__: action });
+      return { status: "ok", session: "test", revision: 3, offset: 0, total: 1, nextOffset: null,
+        searching: false, limitReached: false, theme: "cyan", selectionApplied: null,
+        actionApplied: action ? true : null,
+        actions: { selectedCount: 1, copy: !action, move: !action, zip: !action, trash: false },
+        rows: [{ index: 0, name: "Datei", path: "/fixture/datei", nameTruncated: false,
+          pathTruncated: false, kind: "text", sizeBytes: 1, modifiedAt: null, selected: true, previewed: true }] };
+    } });
+  });
+  await page.goto("/results.html");
+  await expect(page.getByRole("button", { name: "Papierkorb", exact: true })).toBeDisabled();
+  await page.getByRole("button", { name: "Kopieren", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("Bestätigung im Hauptfenster geöffnet");
+  expect(await page.evaluate(() => (window as unknown as { __lastDetachedAction__: unknown }).__lastDetachedAction__))
+    .toEqual({ session: "test", revision: 3, action: "copy" });
+  await expect(page.getByRole("button", { name: "Verschieben", exact: true })).toBeDisabled();
 });

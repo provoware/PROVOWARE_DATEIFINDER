@@ -23,6 +23,7 @@ fn main() {
             "open_results_window",
             "request_results_page",
             "request_results_selection",
+            "request_results_action",
             "respond_results_page",
         ]),
     ))
