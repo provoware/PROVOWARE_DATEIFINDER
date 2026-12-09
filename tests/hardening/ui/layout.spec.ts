@@ -375,6 +375,10 @@ test("large-screen finding graphic shows live colored counts for type, year and 
   });
   await page.goto("/");
   await expect(page.locator("#insights-toggle")).toBeHidden();
+  await page.locator("#settings-button").click();
+  await expect(page.locator("#settings-live-statistics")).not.toBeChecked();
+  await page.locator("#settings-live-statistics").check();
+  await page.keyboard.press("Escape");
   await page.locator("#choose-source-nav").click();
   await page.locator("#query-input").fill("rechnung");
   await page.locator("#search-button").click();
@@ -427,9 +431,14 @@ test("optional text-content search is explicit and preview renders harmless text
 });
 
 test("compact finding graphic is optional and never changes list scroll height", async ({ page }) => {
-  await page.setViewportSize({ width: 620, height: 420 });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await installSearchAdapter(page, { itemCount: 500 });
   await page.goto("/");
+  await page.locator("#settings-button").click();
+  await expect(page.locator("#settings-live-statistics")).not.toBeChecked();
+  await page.locator("#settings-live-statistics").check();
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 620, height: 420 });
   await page.locator("#mobile-source-button").click();
   await page.locator("#query-input").fill("rechnung");
   await page.locator("#search-button").click();
@@ -971,6 +980,12 @@ test("resource monitor shows real units and stops sampling when the window is no
   await page.setViewportSize({ width: 1440, height: 900 });
   await installSearchAdapter(page, { resources: true });
   await page.goto("/");
+  await expect(page.locator("#resource-monitor")).toBeHidden();
+  expect(await page.evaluate(() => (window as typeof window & { __resourceCalls?: number }).__resourceCalls ?? 0)).toBe(0);
+  await page.locator("#settings-button").click();
+  await expect(page.locator("#settings-live-statistics")).not.toBeChecked();
+  await page.locator("#settings-live-statistics").check();
+  await page.keyboard.press("Escape");
   await expect(page.locator("#resource-summary")).toHaveText("Haupt CPU 125 % · RAM 64 MiB");
   await page.locator("#resource-summary").click();
   await expect(page.locator("#resource-detail")).toContainText("SWAP: 0 MiB");
@@ -987,6 +1002,13 @@ test("resource monitor shows real units and stops sampling when the window is no
     (window as typeof window & { __resourceVisible?: boolean }).__resourceVisible = true;
   });
   await expect.poll(() => page.evaluate(() => (window as typeof window & { __resourceCalls?: number }).__resourceCalls)).toBeGreaterThan(calls ?? 0);
+  await page.locator("#settings-button").click();
+  await page.locator("#settings-live-statistics").uncheck();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#resource-monitor")).toBeHidden();
+  const stoppedCalls = await page.evaluate(() => (window as typeof window & { __resourceCalls?: number }).__resourceCalls);
+  await page.waitForTimeout(2400);
+  expect(await page.evaluate(() => (window as typeof window & { __resourceCalls?: number }).__resourceCalls)).toBe(stoppedCalls);
 });
 
 
@@ -1215,4 +1237,29 @@ test("detached window button stays hidden without desktop support", async ({ pag
   await page.locator("#search-button").click();
   await expect(page.locator("#status-title")).toHaveText("1 Datei gefunden");
   await expect(page.locator("#open-results-window")).toBeHidden();
+});
+
+
+test("live statistics default off and rebuild current results only after opt-in", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installSearchAdapter(page, { itemCount: 6 });
+  await page.goto("/");
+  await page.locator("#choose-source-nav").click();
+  await page.locator("#query-input").fill("rechnung");
+  await page.locator("#search-button").click();
+  await expect(page.locator("#status-title")).toHaveText("6 Dateien gefunden");
+  await expect(page.locator("#insights-toggle")).toBeHidden();
+  await expect(page.locator("#insights-legend li")).toHaveCount(0);
+  await page.locator("#settings-button").click();
+  await expect(page.locator("#settings-live-statistics")).not.toBeChecked();
+  await page.locator("#settings-live-statistics").check();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#insights-total")).toContainText("Angezeigt: 6");
+  await expect(page.locator("#insights-panel")).toBeVisible();
+  await page.locator("#settings-button").click();
+  await page.locator("#settings-live-statistics").uncheck();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#insights-panel")).toBeHidden();
+  await expect(page.locator("#insights-legend li")).toHaveCount(0);
+  await expect(page.locator(".result-row")).toHaveCount(6);
 });

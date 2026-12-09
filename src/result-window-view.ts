@@ -34,6 +34,7 @@ const ui = {
 const actionButtons = { copy: byId<HTMLButtonElement>("detached-copy"), move: byId<HTMLButtonElement>("detached-move"), zip: byId<HTMLButtonElement>("detached-zip"), trash: byId<HTMLButtonElement>("detached-trash") };
 const actionKinds: DetachedAction[] = ["copy", "move", "zip", "trash"];
 const selectedCount = byId("detached-selected");
+const summaryPanel = byId<HTMLDetailsElement>("detached-statistics");
 const summaryText = byId("detached-summary-text");
 const summaryChart = byId("detached-summary-chart");
 const summaryLegend = byId("detached-summary-legend");
@@ -106,6 +107,8 @@ function controls(): void {
   filterStatus.textContent = activeFilter ? `Filter: ${activeLabel} · Nur Ansicht; Dateiaktionen nach Zurücksetzen.` : "Kein Diagrammfilter";
 }
 function renderFolders(page: Page | null): void {
+  folderPanel.hidden = !page?.folders;
+  if (folderPanel.hidden) folderPanel.open = false;
   folderList.replaceChildren();
   if (!page?.folders) { folderText.textContent = "Ordnerstatistik nicht verfügbar"; return; }
   const { groups, otherCount, unknownCount } = page.folders;
@@ -130,6 +133,8 @@ function renderFolders(page: Page | null): void {
 }
 let renderedSummaryKey = "";
 function renderSummary(page: Page | null): void {
+  summaryPanel.hidden = !page?.summary;
+  if (summaryPanel.hidden) summaryPanel.open = false;
   const key = JSON.stringify([page?.filtered ? page.session.slice(7) : page?.session, page?.summary, page?.sourceTotal, page?.searching, page?.limitReached, summaryMode.value]);
   if (key === renderedSummaryKey) return;
   renderedSummaryKey = key;

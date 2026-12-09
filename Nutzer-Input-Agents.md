@@ -15,3 +15,7 @@ Quelle: Nutzerauftrag im Chat (19:30). Alle Anforderungen vor finaler Nutzer-End
 - 07: Aktionen direkt unter/im Vorschaufenster: Kopieren, Verschieben, Löschen ausschließlich per Papierkorb, Wiederherstellung.
 - 08: Vorschau funktioniert im Nutzertest nicht; Ursache untersuchen und echte Vorschau implementieren.
 - 09: Intelligente lokale Cache-Datei bis 1 GB für Bildvorschauen und weitere Inhalte; ressourcenschonend, automatisch begrenzen und pflegen (Nutzerergänzung 08.12.2026).
+
+### NI-20261209-10 – Live-Statistiken nur nach Aktivierung
+Quelle: Nutzerauftrag im Chat 09.12.2026: „livestatistiken nur bei aktivierung unter einstellungen aktivieren, sonst deaktiv.“
+- Standard aus; explizite Aktivierung in Einstellungen, lokal speichern. Keine Statistikaggregation, Ordnergruppen oder Ressourcenabfragen im ausgeschalteten Zustand. Normale Trefferzahl und Suchfortschritt bleiben sichtbar. In beiden Fenstern ausblenden; vorhandene Filter zurücksetzen. Verknüpft NI-20261208-02/-05.

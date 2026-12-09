@@ -28,7 +28,7 @@
         <button id="detached-trash" type="button" disabled>Papierkorb</button>
       </nav>
       <p class="detached-results-status" id="detached-status" role="status">Noch nicht verbunden</p>
-      <details class="detached-summary">
+      <details class="detached-summary" id="detached-statistics" hidden>
         <summary>Trefferstatistik</summary>
         <label for="detached-summary-mode">Auswertung</label>
         <select id="detached-summary-mode"><option value="type">Dateitypen</option><option value="year">Änderungsjahr</option><option value="size">Dateigröße</option></select>
@@ -38,7 +38,7 @@
         <div id="detached-summary-chart" class="insights-chart" role="img" aria-label="Statistik nicht verfügbar"></div>
         <ul id="detached-summary-legend" class="insights-legend"></ul>
       </details>
-      <details class="detached-folders" id="detached-folders">
+      <details class="detached-folders" id="detached-folders" hidden>
         <summary>Ordnergruppen</summary>
         <p id="detached-folder-text">Ordnerstatistik nicht verfügbar</p>
         <ul id="detached-folder-list"></ul>

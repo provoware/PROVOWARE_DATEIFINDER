@@ -425,6 +425,8 @@ const DEFAULT_RESULT_ROW_HEIGHT = 40;
 let resultRenderScheduled = false;
 let virtualRenderScheduled = false;
 let progressTimer: number | null = null;
+let liveStatisticsEnabled = false;
+let resourceMonitor: ReturnType<typeof startResourceMonitor> | null = null;
 let findingsStats = createFindingsStats();
 let folderSummaryCache: { session: string; revision: number; summary: DetachedFolderSummary | null } | null = null;
 let insightsMode: InsightMode = "type";
@@ -522,6 +524,7 @@ const ui = {
   settingsMatch: byId<HTMLSelectElement>("settings-match-select"),
   settingsZoom: byId<HTMLSelectElement>("settings-zoom"),
   settingsContentSearch: byId<HTMLInputElement>("settings-content-search"),
+  settingsLiveStatistics: byId<HTMLInputElement>("settings-live-statistics"),
   presetsQuick: byId<HTMLButtonElement>("presets-quick"),
   presetName: byId<HTMLInputElement>("preset-name"),
   presetSelect: byId<HTMLSelectElement>("preset-select"),
@@ -651,6 +654,7 @@ function renderSearchOptions(): void {
   ui.settingsMatch.disabled = state.searching;
   ui.settingsTheme.value = state.theme;
   ui.settingsContentSearch.checked = state.searchContents;
+  ui.settingsLiveStatistics.checked = liveStatisticsEnabled;
   ui.settingsContentSearch.disabled = state.searching;
   ui.searchScopeNote.textContent = state.searchContents
     ? "Dateinamen + Textdateien bis 256 KB"
@@ -677,8 +681,26 @@ function renderMetrics(): void {
   else if (state.searchContents) ui.metricFilter.title += " · Inhaltssuche aktiv (Text bis 256 KB)";
 }
 
+function setLiveStatistics(enabled: boolean): void {
+  if (liveStatisticsEnabled === enabled) return;
+  liveStatisticsEnabled = enabled;
+  findingsStats = createFindingsStats();
+  folderSummaryCache = null;
+  insightsOpen = enabled && window.matchMedia("(min-width: 1200px)").matches;
+  if (enabled) addFindingsBatch(findingsStats, state.results);
+  else {
+    ui.insightsChart.replaceChildren();
+    ui.insightsLegend.replaceChildren();
+    ui.insightsTotal.textContent = "0 Treffer";
+    ui.insightsChart.setAttribute("aria-label", "Statistik deaktiviert");
+  }
+  resourceMonitor?.setEnabled(enabled);
+  renderInsights();
+  scheduleVirtualRender();
+}
+
 function renderInsights(): void {
-  const hasFindings = findingsStats.total > 0;
+  const hasFindings = liveStatisticsEnabled && findingsStats.total > 0;
   ui.insightsToggle.hidden = !hasFindings;
   ui.insightsToggle.setAttribute("aria-expanded", String(hasFindings && insightsOpen));
   ui.insightsPanel.hidden = !hasFindings || !insightsOpen;
@@ -1270,7 +1292,7 @@ async function startFileAction(): Promise<void> {
         state.results = state.results.filter((file) => !movedIds.has(file.id));
         if (isFolderCountSort(state.sort)) state.results = sortResults(state.results, state.sort);
         findingsStats = createFindingsStats();
-        addFindingsBatch(findingsStats, state.results);
+        if (liveStatisticsEnabled) addFindingsBatch(findingsStats, state.results);
         state.previewId = null;
       }
       for (const file of files) state.selectedIds.delete(file.id);
@@ -1292,7 +1314,7 @@ async function startFileAction(): Promise<void> {
       if (isFolderCountSort(state.sort)) state.results = sortResults(state.results, state.sort);
       for (const id of completedIds) state.selectedIds.delete(id);
       findingsStats = createFindingsStats();
-      addFindingsBatch(findingsStats, state.results);
+      if (liveStatisticsEnabled) addFindingsBatch(findingsStats, state.results);
       state.previewId = null;
     }
     ui.fileActionFeedback.textContent = `⚠ ${message} Originale und Ziel bitte prüfen.${completed > 0 ? " Bereits verschobene Treffer wurden aus der Liste genommen." : ""} Suche anschließend erneut starten.`;
@@ -1451,7 +1473,7 @@ async function runSearchUnlocked(builtinPreset?: BuiltinPreset): Promise<void> {
   resultWindowState.reset();
   state.results = [];
   findingsStats = createFindingsStats();
-  insightsOpen = window.matchMedia("(min-width: 1200px)").matches;
+  insightsOpen = liveStatisticsEnabled && window.matchMedia("(min-width: 1200px)").matches;
   state.selectedIds.clear();
   state.previewId = null;
   state.scannedCount = 0;
@@ -1511,12 +1533,13 @@ async function initialize(): Promise<void> {
   }
 
   if (state.platform.platform === "linux" && (!browserTestAdapter || browserTestAdapter.processResources)) {
-    const stopMonitor = startResourceMonitor(
+    resourceMonitor = startResourceMonitor(
       byId<HTMLElement>("resource-monitor"),
       () => browserTestAdapter?.processResources?.() ?? invoke<ResourceSample | null>("process_resources"),
       async () => browserTestAdapter?.resourceWindowVisible?.() ?? true,
+      false,
     );
-    window.addEventListener("pagehide", stopMonitor, { once: true });
+    window.addEventListener("pagehide", () => resourceMonitor?.dispose(), { once: true });
   }
 
   if (["linux", "windows", "macos"].includes(state.platform.platform.toLowerCase())
@@ -1561,10 +1584,10 @@ async function initialize(): Promise<void> {
           }
         }
         const description = resultWindowState.describe();
-        if (!folderSummaryCache || folderSummaryCache.session !== description.session || folderSummaryCache.revision !== description.revision) {
+        if (liveStatisticsEnabled && (!folderSummaryCache || folderSummaryCache.session !== description.session || folderSummaryCache.revision !== description.revision)) {
           folderSummaryCache = { session: description.session, revision: description.revision, summary: projectFolderSummary(state.results) };
         }
-        const filteredRows = filter?.session === description.session ? filterChartRows(state.results, filter.filter) : null;
+        const filteredRows = liveStatisticsEnabled && filter?.session === description.session ? filterChartRows(state.results, filter.filter) : null;
         const filtered = filteredRows !== null;
         const total = filteredRows?.length ?? description.total;
         const offset = Math.min(filter && !filtered ? 0 : payload.offset, Math.max(0, Math.floor((total - 1) / 64) * 64));
@@ -1573,7 +1596,7 @@ async function initialize(): Promise<void> {
           selectedIds: state.selectedIds, previewId: state.previewId }, { session: filteredSession, revision: description.revision, offset })
           : resultWindowState.readPage({ ...description, offset });
         if (page.status === "ok") {
-          void invoke("respond_results_page", { requestId: payload.requestId, page: { ...page, theme: state.theme, selectionApplied, actionApplied, actions: filtered ? { selectedCount: state.selectedIds.size, copy: false, move: false, zip: false, trash: false } : detachedActionAvailability(detachedActionContext()), summary: detachedFindingsSummary(findingsStats, description.total), filtered, sourceTotal: description.total, folders: folderSummaryCache.summary } })
+          void invoke("respond_results_page", { requestId: payload.requestId, page: { ...page, theme: state.theme, selectionApplied, actionApplied, actions: filtered ? { selectedCount: state.selectedIds.size, copy: false, move: false, zip: false, trash: false } : detachedActionAvailability(detachedActionContext()), summary: liveStatisticsEnabled ? detachedFindingsSummary(findingsStats, description.total) : null, filtered, sourceTotal: description.total, folders: liveStatisticsEnabled ? folderSummaryCache?.summary ?? null : null } })
             .catch(() => undefined); // A closed/expired secondary window is normal.
         }
       }, { target: { kind: "WebviewWindow", label: "main" } });
@@ -1588,15 +1611,17 @@ async function initialize(): Promise<void> {
   const storedMatchMode = await loadMatchMode().catch(() => null);
   if (storedMatchMode) state.matchMode = storedMatchMode;
 
-  const [storedPresets, storedZoom, storedRoot, storedQuery, storedContentSearch] = await Promise.all([
+  const [storedPresets, storedZoom, storedRoot, storedQuery, storedContentSearch, storedLiveStatistics] = await Promise.all([
     settings.get<unknown>("searchPresets").catch(() => null),
     settings.get<unknown>("zoom").catch(() => null),
     settings.get<unknown>("lastRoot").catch(() => null),
     settings.get<unknown>("lastQuery").catch(() => null),
     settings.get<unknown>("searchContents").catch(() => null),
+    settings.get<unknown>("liveStatistics").catch(() => null),
   ]);
   searchPresets = parsePresets(storedPresets);
   state.searchContents = storedContentSearch === true;
+  setLiveStatistics(storedLiveStatistics === true);
   renderPresets();
   if (typeof storedQuery === "string" && storedQuery.length <= 4096) ui.query.value = storedQuery;
   const preferredZoom = normalizeZoom(storedZoom);
@@ -1605,7 +1630,7 @@ async function initialize(): Promise<void> {
   await listenSearchEvents({
     onBatch(payload) {
       if (payload.sessionId !== state.activeSessionId) return;
-      addFindingsBatch(findingsStats, payload.items);
+      if (liveStatisticsEnabled) addFindingsBatch(findingsStats, payload.items);
       state.results = mergeSortedResults(state.results, payload.items, state.sort);
       // Do not defer revision changes to requestAnimationFrame: minimized
       // windows may not render while the scan still receives batches.
@@ -1782,6 +1807,7 @@ async function initialize(): Promise<void> {
   });
   ui.openResultsWindow.addEventListener("click", () => { void openDetachedResults(); });
   ui.insightsToggle.addEventListener("click", () => {
+    if (!liveStatisticsEnabled) return;
     insightsOpen = !insightsOpen;
     renderInsights();
     scheduleVirtualRender();
@@ -1922,6 +1948,11 @@ async function initialize(): Promise<void> {
     }
   });
   ui.settingsZoom.addEventListener("change", () => void changeZoom(Number(ui.settingsZoom.value)));
+  ui.settingsLiveStatistics.addEventListener("change", () => {
+    setLiveStatistics(ui.settingsLiveStatistics.checked);
+    void settings.set("liveStatistics", liveStatisticsEnabled).then(() => settings.save())
+      .catch((error) => console.warn("Live-Statistik konnte nicht gespeichert werden", error));
+  });
   ui.settingsContentSearch.addEventListener("change", () => {
     if (state.searching) return;
     state.searchContents = ui.settingsContentSearch.checked;
