@@ -180,8 +180,11 @@ fn valid_years(summary: &serde_json::Map<String, Value>, total: u64) -> bool {
         ) else {
             return false;
         };
-        if entry.len() != 2 || !(-300_000..=300_000).contains(&year) || year >= previous
-            || count == 0 || count > total
+        if entry.len() != 2
+            || !(-300_000..=300_000).contains(&year)
+            || year >= previous
+            || count == 0
+            || count > total
         {
             return false;
         }
@@ -249,7 +252,7 @@ mod tests {
         invalid["years"] = json!([{"year":2026,"count":1},{"year":2026,"count":1}]);
         assert!(!valid_summary(&invalid, Some(3)));
         invalid = valid.clone();
-        invalid["sizes"] = json!([0,2,0,0,0,0,0]);
+        invalid["sizes"] = json!([0, 2, 0, 0, 0, 0, 0]);
         assert!(!valid_summary(&invalid, Some(3)));
         invalid = valid;
         invalid["path"] = json!("/private");
