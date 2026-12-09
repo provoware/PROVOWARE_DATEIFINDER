@@ -351,3 +351,274 @@ fn renamed_parent_prevents_rollback_and_preserves_old_payload() {
     let payload = moved.join(".dateifinder-transaction-fixture/payload");
     assert_eq!(fs::read(payload).unwrap(), b"original");
 }
+
+// RC-02.2b publication laboratory. Never points at the user's system trash.
+// A real release must discover trusted trash directories and support recovery
+// of interrupted reservations before this protocol is activated.
+fn trash_info(original: &Path, topdir: Option<&Path>) -> io::Result<String> {
+    use std::fmt::Write as _;
+    if !original.is_absolute() {
+        return Err(invalid("original is not absolute"));
+    }
+    let path = match topdir {
+        Some(top) if top.is_absolute() => original
+            .strip_prefix(top)
+            .map_err(|_| invalid("original outside volume"))?,
+        Some(_) => return Err(invalid("relative volume root")),
+        None => original,
+    };
+    let bytes = path.as_os_str().as_bytes();
+    let components = bytes.strip_prefix(b"/").unwrap_or(bytes);
+    if components
+        .split(|byte| *byte == b'/')
+        .any(|part| part.is_empty() || part == b"." || part == b".." || part.contains(&0))
+    {
+        return Err(invalid("invalid original path components"));
+    }
+    let mut encoded = String::new();
+    for &byte in bytes {
+        if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            let _ = write!(encoded, "%{byte:02X}");
+        }
+    }
+    // Fixed local timestamp for deterministic fixture output only.
+    let result = format!("[Trash Info]\nPath={encoded}\nDeletionDate=2026-12-09T12:00:00\n");
+    if result.len() > 32768 {
+        return Err(invalid("trash info too large"));
+    }
+    Ok(result)
+}
+
+fn mount_id(file: &File) -> io::Result<u64> {
+    let fd = file.as_raw_fd();
+    let info = fs::read_to_string(format!("/proc/self/fdinfo/{fd}"))?;
+    info.lines()
+        .find_map(|line| line.strip_prefix("mnt_id:"))
+        .and_then(|value| value.trim().parse().ok())
+        .ok_or_else(|| invalid("unknown mount identity"))
+}
+
+fn private_trash_directory(path: &Path) -> io::Result<File> {
+    let file = open_directory(path)?;
+    let meta = file.metadata()?;
+    // SAFETY: geteuid has no arguments.
+    let uid = unsafe { libc::geteuid() };
+    if meta.uid() != uid || meta.mode() & 0o777 != 0o700 || fs::read_link(fd_path(&file))? != path {
+        return Err(invalid("unsafe fixture trash directory"));
+    }
+    Ok(file)
+}
+
+struct FixtureTrash {
+    root: PathBuf,
+    files: File,
+    info: File,
+}
+
+impl FixtureTrash {
+    fn new(root: &Path) -> io::Result<Self> {
+        let root = root.join("fixture-trash");
+        fs::DirBuilder::new().mode(0o700).create(&root)?;
+        for name in ["files", "info"] {
+            fs::DirBuilder::new().mode(0o700).create(root.join(name))?;
+        }
+        let files = private_trash_directory(&root.join("files"))?;
+        let info = private_trash_directory(&root.join("info"))?;
+        open_directory(&root)?.sync_all()?;
+        open_directory(root.parent().ok_or_else(|| invalid("missing root"))?)?.sync_all()?;
+        Ok(Self { root, files, info })
+    }
+
+    fn unchanged(&self) -> bool {
+        fs::read_link(fd_path(&self.files)).ok() == Some(self.root.join("files"))
+            && fs::read_link(fd_path(&self.info)).ok() == Some(self.root.join("info"))
+    }
+}
+
+fn absent(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "trash name occupied",
+        )),
+        Err(error) => Err(error),
+    }
+}
+
+fn publish_fixture(
+    tx: &Transaction,
+    trash: &FixtureTrash,
+    name: &str,
+    after_info: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    if name.is_empty()
+        || name.len() > 64
+        || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        return Err(invalid("invalid session name"));
+    }
+    if !tx.parent_unchanged() || !trash.unchanged() {
+        return Err(invalid("directory changed"));
+    }
+    let mount = mount_id(&tx.stage)?;
+    if mount_id(&tx.parent)? != mount
+        || mount_id(&tx.source)? != mount
+        || mount_id(&trash.files)? != mount
+        || mount_id(&trash.info)? != mount
+    {
+        return Err(invalid("mount changed"));
+    }
+    if !tx.stage_path.join("10-staged").is_file() {
+        return Err(invalid("staging not confirmed"));
+    }
+    let payload = fd_path(&tx.stage).join("payload");
+    let held = tx.source.metadata()?;
+    if !same_file(&tx.initial, &held) || !same_file(&held, &fs::symlink_metadata(&payload)?) {
+        return Err(invalid("payload identity changed"));
+    }
+    let target = fd_path(&trash.files).join(name);
+    let info_name = format!("{name}.trashinfo");
+    let info_path = fd_path(&trash.info).join(&info_name);
+    absent(&target)?;
+    absent(&info_path)?;
+    // Durable mapping before reserving either public name.
+    let mut intent = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(fd_path(&tx.stage).join("40-publish-intent"))?;
+    writeln!(intent, "{name}")?;
+    writeln!(intent, "{}", hex(&trash.root))?;
+    intent.sync_all()?;
+    tx.stage.sync_all()?;
+    let mut info = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&info_path)?;
+    info.write_all(trash_info(&tx.original, None)?.as_bytes())?;
+    info.sync_all()?;
+    trash.info.sync_all()?;
+    tx.marker("50-info-reserved")?;
+    after_info()?;
+    if !tx.parent_unchanged() || !trash.unchanged() {
+        return Err(invalid("directory changed after reservation"));
+    }
+    let held = tx.source.metadata()?;
+    if !same_file(&tx.initial, &held) || !same_file(&held, &fs::symlink_metadata(&payload)?) {
+        return Err(invalid("payload changed after reservation"));
+    }
+    // No overwrite, including collision after reservation. An interrupted or
+    // conflicting publication is intentionally not retried or erased here.
+    rename_noreplace(
+        &tx.stage,
+        OsStr::new("payload"),
+        &trash.files,
+        OsStr::new(name),
+    )?;
+    trash.files.sync_all()?;
+    tx.stage.sync_all()?;
+    if !trash.unchanged() || !same_file(&held, &fs::symlink_metadata(&target)?) {
+        return Err(invalid("published identity not confirmed"));
+    }
+    tx.marker("60-published")
+}
+
+#[test]
+fn trash_info_preserves_original_bytes_and_volume_relative_path() {
+    use std::os::unix::ffi::OsStringExt;
+    let original = PathBuf::from(OsString::from_vec(b"/volume/a %\n\xff.txt".to_vec()));
+    let home = trash_info(&original, None).unwrap();
+    assert!(home.contains("Path=/volume/a%20%25%0A%FF.txt\n"));
+    let volume = trash_info(&original, Some(Path::new("/volume"))).unwrap();
+    assert!(volume.contains("Path=a%20%25%0A%FF.txt\n"));
+    assert!(trash_info(&original, Some(Path::new("/other"))).is_err());
+    assert!(trash_info(Path::new("/volume/../other"), None).is_err());
+}
+
+#[test]
+fn publication_uses_original_not_staging_path() {
+    let (_dir, original) = fixture();
+    let tx = Transaction::prepare(&original).unwrap();
+    let trash = FixtureTrash::new(original.parent().unwrap()).unwrap();
+    assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
+    publish_fixture(&tx, &trash, "session-1", || Ok(())).unwrap();
+    assert_eq!(
+        fs::read(trash.root.join("files/session-1")).unwrap(),
+        b"original"
+    );
+    let info = fs::read_to_string(trash.root.join("info/session-1.trashinfo")).unwrap();
+    assert_eq!(info, trash_info(&original, None).unwrap());
+    assert!(!info.contains(".dateifinder-transaction-fixture"));
+    assert!(tx.stage_path.join("60-published").is_file());
+    assert!(!tx.stage_path.join("payload").exists());
+}
+
+#[test]
+fn publication_refuses_existing_names_without_changes() {
+    let (_dir, original) = fixture();
+    let tx = Transaction::prepare(&original).unwrap();
+    let trash = FixtureTrash::new(original.parent().unwrap()).unwrap();
+    assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
+    let existing = trash.root.join("files/session-1");
+    fs::write(&existing, b"existing").unwrap();
+    assert!(publish_fixture(&tx, &trash, "session-1", || Ok(())).is_err());
+    assert_eq!(fs::read(&existing).unwrap(), b"existing");
+    assert!(!trash.root.join("info/session-1.trashinfo").exists());
+    let info = trash.root.join("info/session-2.trashinfo");
+    fs::write(&info, b"existing metadata").unwrap();
+    assert!(publish_fixture(&tx, &trash, "session-2", || Ok(())).is_err());
+    assert_eq!(fs::read(info).unwrap(), b"existing metadata");
+    assert_eq!(
+        fs::read(tx.stage_path.join("payload")).unwrap(),
+        b"original"
+    );
+}
+
+#[test]
+fn interruption_after_metadata_reservation_retains_payload_and_intent() {
+    let (_dir, original) = fixture();
+    let tx = Transaction::prepare(&original).unwrap();
+    let trash = FixtureTrash::new(original.parent().unwrap()).unwrap();
+    assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
+    assert!(publish_fixture(&tx, &trash, "session-1", || {
+        Err(invalid("injected interruption"))
+    })
+    .is_err());
+    assert!(tx.stage_path.join("40-publish-intent").is_file());
+    assert!(tx.stage_path.join("50-info-reserved").is_file());
+    assert!(!tx.stage_path.join("60-published").exists());
+    assert!(!trash.root.join("files/session-1").exists());
+    assert_eq!(
+        fs::read(tx.stage_path.join("payload")).unwrap(),
+        b"original"
+    );
+    assert_eq!(
+        fs::read_to_string(trash.root.join("info/session-1.trashinfo")).unwrap(),
+        trash_info(&original, None).unwrap()
+    );
+}
+
+#[test]
+fn late_publication_collision_never_overwrites_payload() {
+    let (_dir, original) = fixture();
+    let tx = Transaction::prepare(&original).unwrap();
+    let trash = FixtureTrash::new(original.parent().unwrap()).unwrap();
+    assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
+    let existing = trash.root.join("files/session-1");
+    assert!(publish_fixture(&tx, &trash, "session-1", || {
+        fs::write(&existing, b"late collision")
+    })
+    .is_err());
+    assert_eq!(fs::read(&existing).unwrap(), b"late collision");
+    assert_eq!(
+        fs::read(tx.stage_path.join("payload")).unwrap(),
+        b"original"
+    );
+    assert!(!tx.stage_path.join("60-published").exists());
+}
