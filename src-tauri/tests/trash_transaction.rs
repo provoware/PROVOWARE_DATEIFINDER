@@ -1,7 +1,7 @@
 //! RC-02.2 isolated Linux transaction laboratory. Not called by the app.
 #![cfg(target_os = "linux")]
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     ffi::{CString, OsStr, OsString},
     fs::{self, File, OpenOptions},
@@ -79,10 +79,15 @@ fn same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
         && a.mtime_nsec() == b.mtime_nsec()
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct Intent {
     version: u8,
     original_path_hex: String,
+    boot_id: String,
+    mount_id: u64,
+    stage_device: u64,
+    stage_inode: u64,
     parent_device: u64,
     parent_inode: u64,
     source_device: u64,
@@ -149,9 +154,17 @@ impl Transaction {
         {
             return Err(invalid("unsafe staging directory"));
         }
+        let mount = mount_id(&parent)?;
+        if mount_id(&source)? != mount || mount_id(&stage)? != mount {
+            return Err(invalid("source or staging mount changed"));
+        }
         let intent = Intent {
-            version: 1,
+            version: 2,
             original_path_hex: hex(original),
+            boot_id: boot_id()?,
+            mount_id: mount,
+            stage_device: stage_meta.dev(),
+            stage_inode: stage_meta.ino(),
             parent_device: parent_meta.dev(),
             parent_inode: parent_meta.ino(),
             source_device: initial.dev(),
@@ -780,4 +793,326 @@ fn occupied_withdrawal_name_preserves_all_entries() {
     );
     assert!(tx.stage_path.join("70-withdraw-intent").is_file());
     assert!(!tx.stage_path.join("80-info-withdrawn").exists());
+}
+
+// RC-02.2b.2b: read-only restart inspection. A state is an observation,
+// never authorization to move data. Original and session are supplied by
+// the trusted fixture caller, not reconstructed from arbitrary journal paths.
+#[derive(Debug, PartialEq, Eq)]
+enum RestartState {
+    OriginalObserved,
+    StagedUnconfirmed,
+    StagedObserved,
+    PublishedObserved,
+    WithdrawalObserved,
+    NeedsReview,
+}
+
+fn boot_id() -> io::Result<String> {
+    let value = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
+    let value = value.trim();
+    if value.len() != 36 || !value.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+        return Err(invalid("unknown boot identity"));
+    }
+    Ok(value.to_owned())
+}
+
+fn read_record(directory: &File, name: &str, max: usize) -> io::Result<Option<Vec<u8>>> {
+    use std::io::Read;
+    let path = fd_path(directory).join(name);
+    let mut file = match open_source(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let before = file.metadata()?;
+    // SAFETY: geteuid has no arguments.
+    let uid = unsafe { libc::geteuid() };
+    if !before.is_file()
+        || before.uid() != uid
+        || before.nlink() != 1
+        || before.mode() & 0o777 != 0o600
+        || before.len() > max as u64
+        || mount_id(&file)? != mount_id(directory)?
+    {
+        return Err(invalid("unsafe recovery record"));
+    }
+    let mut bytes = Vec::new();
+    (&mut file).take(max as u64 + 1).read_to_end(&mut bytes)?;
+    let after = file.metadata()?;
+    if bytes.len() > max
+        || bytes.len() as u64 != before.len()
+        || !same_file(&before, &after)
+        || !same_file(&after, &fs::symlink_metadata(&path)?)
+        || before.ctime() != after.ctime()
+        || before.ctime_nsec() != after.ctime_nsec()
+    {
+        return Err(invalid("recovery record changed"));
+    }
+    Ok(Some(bytes))
+}
+
+fn read_marker(stage: &File, name: &str) -> io::Result<bool> {
+    match read_record(stage, name, 3)? {
+        None => Ok(false),
+        Some(bytes) if bytes == b"v1\n" => Ok(true),
+        Some(_) => Err(invalid("invalid recovery marker")),
+    }
+}
+
+// None means absent; Some(false) means occupied but not the recorded source.
+fn observed_source(
+    directory: &File,
+    name: &OsStr,
+    intent: &Intent,
+) -> io::Result<Option<bool>> {
+    let path = fd_path(directory).join(name);
+    let file = match open_source(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let meta = file.metadata()?;
+    Ok(Some(
+        same_file(&meta, &fs::symlink_metadata(&path)?)
+            && meta.dev() == intent.source_device
+            && meta.ino() == intent.source_inode
+            && meta.len() == intent.source_bytes
+            && meta.mtime() == intent.source_mtime
+            && meta.mtime_nsec() == intent.source_mtime_nsec
+            && mount_id(&file)? == intent.mount_id,
+    ))
+}
+
+fn inspect_restart(original: &Path, session: &str) -> io::Result<RestartState> {
+    use RestartState::*;
+    let parent_path = original.parent().ok_or_else(|| invalid("missing parent"))?;
+    let name = original.file_name().ok_or_else(|| invalid("missing name"))?;
+    if !original.is_absolute()
+        || parent_path.canonicalize()? != parent_path
+        || session.is_empty()
+        || session.len() > 64
+        || !session.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        return Err(invalid("untrusted recovery scope"));
+    }
+    let parent = open_directory(parent_path)?;
+    let stage_path = parent_path.join(".dateifinder-transaction-fixture");
+    let stage = private_trash_directory(&stage_path)?;
+    let bytes = read_record(&stage, "00-intent.json", 65536)?
+        .ok_or_else(|| invalid("missing recovery intent"))?;
+    let intent: Intent = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+    let p = parent.metadata()?;
+    let st = stage.metadata()?;
+    if intent.version != 2
+        || intent.original_path_hex != hex(original)
+        || intent.boot_id != boot_id()?
+        || intent.mount_id != mount_id(&parent)?
+        || intent.mount_id != mount_id(&stage)?
+        || intent.parent_device != p.dev()
+        || intent.parent_inode != p.ino()
+        || intent.stage_device != st.dev()
+        || intent.stage_inode != st.ino()
+        || fs::read_link(fd_path(&parent))? != parent_path
+    {
+        return Err(invalid("recovery identity changed"));
+    }
+    let staged = read_marker(&stage, "10-staged")?;
+    let rollback = read_marker(&stage, "20-rollback-intent")?;
+    let rolled = read_marker(&stage, "30-rolled-back")?;
+    let conflict = read_marker(&stage, "30-conflict")?;
+    let publication = read_record(&stage, "40-publish-intent", 32768)?;
+    let reserved = read_marker(&stage, "50-info-reserved")?;
+    let published = read_marker(&stage, "60-published")?;
+    let withdrawing = read_marker(&stage, "70-withdraw-intent")?;
+    let withdrawn = read_marker(&stage, "80-info-withdrawn")?;
+    let withdraw_conflict = read_marker(&stage, "80-withdraw-conflict")?;
+    let source = observed_source(&parent, name, &intent)?;
+    let payload = observed_source(&stage, OsStr::new("payload"), &intent)?;
+    let retained = read_record(&stage, "withdrawn.trashinfo", 32768)?;
+    if conflict || withdraw_conflict || source == Some(false) || payload == Some(false) {
+        return Ok(NeedsReview);
+    }
+    if publication.is_none() {
+        if reserved || published || withdrawing || withdrawn || retained.is_some() {
+            return Ok(NeedsReview);
+        }
+        return Ok(match (source, payload, staged, rollback, rolled) {
+            (Some(true), None, false, false, false)
+            | (Some(true), None, _, true, true) => OriginalObserved,
+            (None, Some(true), false, false, false) => StagedUnconfirmed,
+            (None, Some(true), true, false, false) => StagedObserved,
+            _ => NeedsReview,
+        });
+    }
+    if !staged || rollback || rolled || source.is_some() || !reserved {
+        return Ok(NeedsReview);
+    }
+    let root = parent_path.join("fixture-trash");
+    let expected_mapping = format!("{session}\n{}\n", hex(&root));
+    if publication.as_deref() != Some(expected_mapping.as_bytes()) {
+        return Err(invalid("publication mapping changed"));
+    }
+    let root_fd = private_trash_directory(&root)?;
+    let files = private_trash_directory(&root.join("files"))?;
+    let info = private_trash_directory(&root.join("info"))?;
+    if mount_id(&root_fd)? != intent.mount_id
+        || mount_id(&files)? != intent.mount_id
+        || mount_id(&info)? != intent.mount_id
+    {
+        return Err(invalid("publication mount changed"));
+    }
+    let public = observed_source(&files, OsStr::new(session), &intent)?;
+    let public_info = read_record(&info, &format!("{session}.trashinfo"), 32768)?;
+    let expected = trash_info(original, None)?;
+    if fs::read_link(fd_path(&stage))? != stage_path
+        || fs::read_link(fd_path(&parent))? != parent_path
+        || fs::read_link(fd_path(&files))? != root.join("files")
+        || fs::read_link(fd_path(&info))? != root.join("info")
+    {
+        return Err(invalid("recovery directory changed"));
+    }
+    // Even exact bytes are not proof of reservation ownership after restart.
+    // Interrupted reservations always require review; observations never
+    // authorize cleanup or restoration.
+    if published
+        && !withdrawing
+        && !withdrawn
+        && payload.is_none()
+        && public == Some(true)
+        && retained.is_none()
+        && public_info.as_deref() == Some(expected.as_bytes())
+    {
+        return Ok(PublishedObserved);
+    }
+    if withdrawing
+        && withdrawn
+        && !published
+        && payload == Some(true)
+        && public != Some(true)
+        && public_info.is_none()
+        && retained.as_deref() == Some(expected.as_bytes())
+    {
+        return Ok(WithdrawalObserved);
+    }
+    Ok(NeedsReview)
+}
+
+#[test]
+fn restart_detects_unconfirmed_staging_without_mutation() {
+    let (_dir, original) = fixture();
+    let tx = Transaction::prepare(&original).unwrap();
+    let stage = tx.stage_path.clone();
+    assert!(tx.stage(|| {}, || Err(invalid("interrupted"))).is_err());
+    drop(tx);
+    let intent = fs::read(stage.join("00-intent.json")).unwrap();
+    assert_eq!(
+        inspect_restart(&original, "session-1").unwrap(),
+        RestartState::StagedUnconfirmed
+    );
+    assert_eq!(fs::read(stage.join("00-intent.json")).unwrap(), intent);
+    assert_eq!(fs::read(stage.join("payload")).unwrap(), b"original");
+    assert!(!original.exists());
+}
+
+#[test]
+fn restart_detects_prepared_and_staged_states() {
+    let (_dir, original) = fixture();
+    let tx = Transaction::prepare(&original).unwrap();
+    assert_eq!(
+        inspect_restart(&original, "session-1").unwrap(),
+        RestartState::OriginalObserved
+    );
+    assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
+    drop(tx);
+    assert_eq!(
+        inspect_restart(&original, "session-1").unwrap(),
+        RestartState::StagedObserved
+    );
+}
+
+#[test]
+fn restart_refuses_modified_or_oversized_intent() {
+    let (_dir, original) = fixture();
+    let tx = Transaction::prepare(&original).unwrap();
+    let record = tx.stage_path.join("00-intent.json");
+    let mut intent: serde_json::Value =
+        serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+    intent["original_path_hex"] = serde_json::json!("2f657463");
+    fs::write(&record, serde_json::to_vec(&intent).unwrap()).unwrap();
+    assert!(inspect_restart(&original, "session-1").is_err());
+    fs::write(&record, vec![b'x'; 65537]).unwrap();
+    assert!(inspect_restart(&original, "session-1").is_err());
+    assert_eq!(fs::read(&original).unwrap(), b"original");
+}
+
+#[test]
+fn restart_refuses_symlink_and_inconsistent_markers() {
+    let (_dir, original) = fixture();
+    let tx = Transaction::prepare(&original).unwrap();
+    assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
+    let marker = tx.stage_path.join("60-published");
+    std::os::unix::fs::symlink(&original, &marker).unwrap();
+    assert!(inspect_restart(&original, "session-1").is_err());
+    fs::remove_file(marker).unwrap();
+    tx.marker("60-published").unwrap();
+    assert_eq!(
+        inspect_restart(&original, "session-1").unwrap(),
+        RestartState::NeedsReview
+    );
+    assert_eq!(fs::read(tx.stage_path.join("payload")).unwrap(), b"original");
+}
+
+#[test]
+fn restart_observes_completed_publication_and_rejects_wrong_session() {
+    let (_dir, original) = fixture();
+    let tx = Transaction::prepare(&original).unwrap();
+    let trash = FixtureTrash::new(original.parent().unwrap()).unwrap();
+    assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
+    publish_fixture(&tx, &trash, "session-1", || Ok(())).unwrap();
+    drop(tx);
+    drop(trash);
+    assert_eq!(
+        inspect_restart(&original, "session-1").unwrap(),
+        RestartState::PublishedObserved
+    );
+    assert!(inspect_restart(&original, "other-session").is_err());
+}
+
+#[test]
+fn restart_requires_review_of_interrupted_reservation() {
+    let (_dir, original) = fixture();
+    let tx = Transaction::prepare(&original).unwrap();
+    let trash = FixtureTrash::new(original.parent().unwrap()).unwrap();
+    assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
+    assert!(publish_fixture(&tx, &trash, "session-1", || {
+        Err(invalid("interrupted"))
+    })
+    .is_err());
+    let payload = tx.stage_path.join("payload");
+    drop(tx);
+    assert_eq!(
+        inspect_restart(&original, "session-1").unwrap(),
+        RestartState::NeedsReview
+    );
+    assert_eq!(fs::read(payload).unwrap(), b"original");
+}
+
+#[test]
+fn restart_observes_withdrawn_metadata_without_retry() {
+    let (_dir, original) = fixture();
+    let tx = Transaction::prepare(&original).unwrap();
+    let trash = FixtureTrash::new(original.parent().unwrap()).unwrap();
+    assert_eq!(tx.stage(|| {}, || Ok(())).unwrap(), Outcome::Staged);
+    let foreign = trash.root.join("files/session-1");
+    assert!(publish_fixture(&tx, &trash, "session-1", || {
+        fs::write(&foreign, b"foreign")
+    })
+    .is_err());
+    drop(tx);
+    assert_eq!(
+        inspect_restart(&original, "session-1").unwrap(),
+        RestartState::WithdrawalObserved
+    );
+    assert_eq!(fs::read(foreign).unwrap(), b"foreign");
 }

@@ -1,5 +1,18 @@
 # PROVOWARE DateiFinder – offene Punkte
 
+## Aktueller Sicherheits-Checkpoint – 09.12.2026
+Basis: Main 1c81068, Push-Quality 48351846539 PASS; #121 integriert (Quality 48350842572, Hardening 48350842770; 84 Unit-, 13 Transaktions-, 82 UI-, 2 Golden-Tests). Kein offener PR auf der Basis.
+[x] RC-02.1 – Quell-/Mount-Identität, produktiver Vorabcheck (#118).
+[x] RC-02.2a – isolierter Transaktionskern (#119).
+[x] RC-02.2b.1 – isoliertes Publikationsprotokoll (#120).
+[x] RC-02.2b.2a – isolierte Metadaten-Rücknahme (#121).
+[~] RC-02.2b.2b.1 – read-only Wiederanlaufdiagnose, Intent v2 mit Boot-/Mount-/Staging-Identität, begrenzte strikt geparste Records, widersprüchliche Zustände verweigern. Sieben neue Regressionen; CI offen.
+[ ] RC-02.2b.2b.2 – dauerhaft vertrauenswürdige Session-/Reservierungsidentität, gesicherte Recovery-Aktion nach expliziter Bestätigung, sichere Wiederholung und Recovery bei erneuter Unterbrechung.
+[ ] RC-02.2b – Produktivintegration: sichere Trash-Discovery, Originalpfad, reale Datenträger, keine Löschfallbacks.
+[ ] RC-03 – echte Prozessabbruch-/Remount-/Stromausfalltests, Recovery-UI und native Kubuntu/Wayland-Abnahme zuletzt.
+Alle Testlabor-Abschlüsse sind keine Produktiv- oder Releasefreigabe. Frühere CI-Nachträge darunter sind historische Momentaufnahmen.
+
+
 # Priorisierte Aufgaben und Prüfnachweise – 01.11.2026
 
 [x] 2026-11-01 | P0 · Sicherheit | Unicode-Richtungssteuerzeichen im TXT-Export als sichtbare Zeichenfolgen ausgeben | prüfen: PR #74, CI Frontend/Rust/Golden und Hardening erfolgreich, main-Merge a237386370b3 | fertig wenn: Merge bestätigt, ursprüngliche Dateien unberührt.
@@ -331,3 +344,7 @@ REQUIRES: Abschluss des eingefrorenen PR-Plans #99/#103; Hardening 48097494958 s
 - Offen: Wiederanlauf nach Prozess-/Stromausfall, eindeutige Sitzungskennung, vertrauenswürdige Verzeichnis-/Mount-Discovery, sichere Behandlung verbleibender fremder oder mehrdeutiger Zuordnungen, native Datenträgertests. Kein Schutzversprechen gegen gleichberechtigte Prozesse; Prüfung und rename sind nicht atomar gekoppelt. Keine Produktivaktivierung, RC-02.2b.2b / RC-03 bleiben P0.
 
 - RC-02.2b.2a CI-Nachtrag: HEAD ce8df52, Quality 48350242930: Rustfmt FAIL (2 Formatierungshunks im isolierten Testmodul). Alle Hunk-Blöcke exakt aus CI übernommen, keine Änderung der Semantik. Frontend/Golden PASS. Hardening zum Prüfzeitpunkt noch laufend; vollständige neue CI erforderlich.
+
+## RC-02.2b.2b.1 – read-only Wiederanlaufdiagnose (09.12.2026)
+- Intent v2 bindet Boot, Mount, Eltern- und Staging-Verzeichnis; Parser akzeptiert keine unbekannten Felder, begrenzt Recordgröße, prüft reguläre private Dateien ohne Symlink/Hardlink und prüft Bytes sowie Metadaten erneut. Original und erwartete Session kommen aus dem isolierten Aufrufer, nicht aus ungeprüften Journalpfaden. Zustandsbeobachtung von Original, Staging, abgeschlossener Publikation und Rücknahme; unterbrochene Reservierungen und widersprüchliche Marker bleiben NeedsReview. Sieben neue Regressionen (vor/nach Staging, Abbruch, falsche/zu große Intents, Symlink/Marker, falsche Session, Reservierungsabbruch, Rücknahme); keine Tests lokal behauptet, vollständige CI offen.
+- Bewusst keine Schreib-Recovery, kein Bootwechsel-Automatismus, keine Authentizitätsgarantie bei Manipulation durch gleichberechtigte Prozesse. Die Fixture-Journale v1 werden nicht automatisch migriert. Erneute Identitätsprüfung und dauerhafte Vertrauensanker sind vor Produktivanbindung erforderlich. RC-02.2b.2b.2 / RC-03 bleiben P0.
