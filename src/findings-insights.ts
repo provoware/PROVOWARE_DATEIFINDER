@@ -103,3 +103,30 @@ export function insightGroups(stats: FindingsStats, mode: InsightMode): InsightG
   if (unknownCount > 0) groups.push({ label: "Ohne Datum", count: unknownCount, color: YEAR_COLORS[6]! });
   return groups;
 }
+
+/** Compact all-results summary; never scan again or expose file identities. */
+export interface DetachedFindingsSummary {
+  image: number;
+  document: number;
+  audio: number;
+  other: number;
+  totalBytes: number;
+}
+
+export function detachedFindingsSummary(stats: FindingsStats, expectedTotal: number): DetachedFindingsSummary | null {
+  const summary = {
+    image: stats.kinds.get("image") ?? 0, document: stats.kinds.get("document") ?? 0,
+    audio: stats.kinds.get("audio") ?? 0, other: stats.kinds.get("text") ?? 0,
+    totalBytes: stats.totalBytes,
+  };
+  return stats.total === expectedTotal && validDetachedFindingsSummary(summary, expectedTotal) ? summary : null;
+}
+
+export function validDetachedFindingsSummary(value: unknown, total: number): value is DetachedFindingsSummary {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const s = value as DetachedFindingsSummary;
+  const counts = [s.image, s.document, s.audio, s.other];
+  return Object.keys(value).length === 5 && counts.every(n => Number.isSafeInteger(n) && n >= 0 && n <= total)
+    && counts.reduce((sum, n) => sum + n, 0) === total
+    && Number.isSafeInteger(s.totalBytes) && s.totalBytes >= 0;
+}

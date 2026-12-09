@@ -2,12 +2,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { formatResultRowDate } from "./date-format";
 import { RESULT_WINDOW_PAGE_SIZE, RESULT_WINDOW_MAX_RESULTS, type ResultWindowPage } from "./result-window-page";
 
+import { validDetachedFindingsSummary, type DetachedFindingsSummary } from "./findings-insights";
 import type { ResultWindowSelection } from "./result-window-selection";
 import type { DetachedAction, DetachedActionIntent, DetachedActionAvailability } from "./result-window-action";
 
 type Page = Extract<ResultWindowPage, { status: "ok" }> & {
   theme: "cyan" | "purple" | "green" | "orange"; selectionApplied: boolean | null;
-  actionApplied: boolean | null; actions: DetachedActionAvailability;
+  actionApplied: boolean | null; actions: DetachedActionAvailability; summary: DetachedFindingsSummary | null;
 };
 type Request = (offset: number, selection?: ResultWindowSelection, action?: DetachedActionIntent) => Promise<unknown>;
 declare global {
@@ -31,6 +32,9 @@ const ui = {
 const actionButtons = { copy: byId<HTMLButtonElement>("detached-copy"), move: byId<HTMLButtonElement>("detached-move"), zip: byId<HTMLButtonElement>("detached-zip"), trash: byId<HTMLButtonElement>("detached-trash") };
 const actionKinds: DetachedAction[] = ["copy", "move", "zip", "trash"];
 const selectedCount = byId("detached-selected");
+const summaryText = byId("detached-summary-text");
+const summaryChart = byId("detached-summary-chart");
+const summaryLegend = byId("detached-summary-legend");
 function validPage(value: unknown): value is Page {
   if (!value || typeof value !== "object") return false;
   const p = value as Page;
@@ -43,6 +47,7 @@ function validPage(value: unknown): value is Page {
     || typeof p.searching !== "boolean" || typeof p.limitReached !== "boolean"
     || (p.selectionApplied !== null && typeof p.selectionApplied !== "boolean")
     || (p.actionApplied !== null && typeof p.actionApplied !== "boolean")
+    || (p.summary !== null && !validDetachedFindingsSummary(p.summary, p.total))
     || !p.actions || !integer(p.actions.selectedCount, RESULT_WINDOW_MAX_RESULTS)
     || actionKinds.some(kind => typeof p.actions[kind] !== "boolean")
     || !["cyan", "purple", "green", "orange"].includes(p.theme)) return false;
@@ -79,9 +84,41 @@ function controls(): void {
   for (const kind of actionKinds) actionButtons[kind].disabled = busy || !current?.actions[kind];
   for (const checkbox of ui.rows.querySelectorAll<HTMLInputElement>("input[type=checkbox]")) checkbox.disabled = busy;
 }
+function renderSummary(page: Page | null): void {
+  summaryChart.replaceChildren();
+  summaryLegend.replaceChildren();
+  if (!page?.summary) {
+    summaryText.textContent = "Statistik nicht verfügbar";
+    summaryChart.setAttribute("aria-label", "Statistik nicht verfügbar");
+    return;
+  }
+  const s = page.summary;
+  const prefix = page.searching ? "Zwischenstand" : page.limitReached ? "Begrenzt" : "Alle angezeigten Treffer";
+  summaryText.textContent = `${prefix}: ${number.format(page.total)} · bekannte Größe: ${s.totalBytes === Number.MAX_SAFE_INTEGER ? "mindestens " : ""}${bytes(s.totalBytes)}`;
+  const groups = [
+    { label: "Bilder", count: s.image, color: "#2da9d6" },
+    { label: "Dokumente", count: s.document, color: "#f25a71" },
+    { label: "Audio", count: s.audio, color: "#a36beb" },
+    { label: "Sonstige", count: s.other, color: "#69ae7e" },
+  ];
+  for (const group of groups) {
+    if (!group.count) continue;
+    const segment = document.createElement("span");
+    segment.className = "insights-chart-segment";
+    segment.style.flex = `0 0 ${100 * group.count / page.total}%`;
+    segment.style.backgroundColor = group.color;
+    segment.setAttribute("aria-hidden", "true");
+    summaryChart.append(segment);
+    const item = document.createElement("li");
+    item.textContent = `${group.label}: ${number.format(group.count)}`;
+    summaryLegend.append(item);
+  }
+  summaryChart.setAttribute("aria-label", groups.map(g => `${g.label}: ${number.format(g.count)}`).join(", "));
+}
 function render(page: Page): void {
   const previous = current;
   current = page;
+  renderSummary(page);
   document.body.dataset.theme = page.theme;
   ui.count.textContent = number.format(page.total) + " Treffer";
   selectedCount.textContent = number.format(page.actions.selectedCount) + " ausgewählt";
@@ -142,6 +179,7 @@ async function refresh(offset: number, selection?: ResultWindowSelection, action
     if (!stopped) render(result);
   } catch {
     current = null;
+    renderSummary(null);
     ui.rows.replaceChildren();
     ui.count.textContent = "–";
     selectedCount.textContent = "– ausgewählt";

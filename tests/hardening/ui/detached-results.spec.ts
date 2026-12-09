@@ -8,6 +8,7 @@ test("detached results page displays bounded read-only rows and navigation", asy
       return { status: "ok", session: "test", revision: 1, offset, total,
         nextOffset: end < total ? end : null, searching: false, limitReached: true, theme: "purple", selectionApplied: null, actionApplied: null,
         actions: { selectedCount: 1, copy: true, move: true, zip: true, trash: false },
+        summary: { image: 0, document: 0, audio: 0, other: 130, totalBytes: 133120 },
         rows: Array.from({ length: end - offset }, (_, i) => ({
           index: offset + i, name: "Datei " + (offset + i), path: "/fixture/<img src=x>",
           nameTruncated: false, pathTruncated: false, kind: "text", sizeBytes: 1024,
@@ -21,8 +22,12 @@ test("detached results page displays bounded read-only rows and navigation", asy
   await expect(page.locator("body")).toHaveAttribute("data-theme", "purple");
   await expect(page.getByRole("status")).toContainText("Liste unvollständig");
   await expect(page.locator("#detached-rows img")).toHaveCount(0);
+  await page.getByText("Trefferstatistik · Dateitypen", { exact: true }).click();
+  await expect(page.locator("#detached-summary-text")).toContainText("Begrenzt: 130");
+  await expect(page.locator("#detached-summary-legend")).toHaveText("Sonstige: 130");
   await page.getByRole("button", { name: "Weiter" }).click();
   await expect(page.locator("#detached-range")).toHaveText("65–128");
+  await expect(page.locator("#detached-summary-legend")).toHaveText("Sonstige: 130");
   await page.getByRole("button", { name: "Weiter" }).click();
   await expect(page.locator("#detached-rows tr")).toHaveCount(2);
   await expect(page.getByRole("button", { name: "Weiter" })).toBeDisabled();
@@ -45,7 +50,7 @@ test("detached selection is versioned, acknowledged, and rejects stale coordinat
       }
       return { status: "ok", session: "test", revision, offset: 0, total: 1, nextOffset: null,
         searching: false, limitReached: false, theme: "cyan", selectionApplied, actionApplied: null,
-        actions: { selectedCount: selected ? 1 : 0, copy: selected, move: selected, zip: selected, trash: selected },
+        actions: { selectedCount: selected ? 1 : 0, copy: selected, move: selected, zip: selected, trash: selected }, summary: null,
         rows: [{ index: 0, name: "Datei", path: "/fixture/datei", nameTruncated: false,
           pathTruncated: false, kind: "text", sizeBytes: 1, modifiedAt: null, selected, previewed: selected }] };
     }, __advanceResultsRevision__: () => { revision++; } });
@@ -71,7 +76,7 @@ test("detached action sends only a versioned dialog intent", async ({ page }) =>
       return { status: "ok", session: "test", revision: 3, offset: 0, total: 1, nextOffset: null,
         searching: false, limitReached: false, theme: "cyan", selectionApplied: null,
         actionApplied: action ? true : null,
-        actions: { selectedCount: 1, copy: !action, move: !action, zip: !action, trash: false },
+        actions: { selectedCount: 1, copy: !action, move: !action, zip: !action, trash: false }, summary: null,
         rows: [{ index: 0, name: "Datei", path: "/fixture/datei", nameTruncated: false,
           pathTruncated: false, kind: "text", sizeBytes: 1, modifiedAt: null, selected: true, previewed: true }] };
     } });
@@ -83,4 +88,16 @@ test("detached action sends only a versioned dialog intent", async ({ page }) =>
   expect(await page.evaluate(() => (window as unknown as { __lastDetachedAction__: unknown }).__lastDetachedAction__))
     .toEqual({ session: "test", revision: 3, action: "copy" });
   await expect(page.getByRole("button", { name: "Verschieben", exact: true })).toBeDisabled();
+});
+
+
+test("detached summary reuses bounded all-result aggregates", async () => {
+  const { addFindingsBatch, createFindingsStats, detachedFindingsSummary, validDetachedFindingsSummary } = await import("../../../src/findings-insights");
+  const stats = createFindingsStats();
+  addFindingsBatch(stats, Array.from({ length: 20_000 }, (_, i) => ({ kind: i % 2 ? "image" : "text", sizeBytes: 1, modifiedAt: null })));
+  const summary = detachedFindingsSummary(stats, 20_000);
+  expect(summary).toEqual({ image: 10_000, document: 0, audio: 0, other: 10_000, totalBytes: 20_000 });
+  expect(detachedFindingsSummary(stats, 19_999)).toBeNull();
+  expect(validDetachedFindingsSummary({ ...summary, path: "/private" }, 20_000)).toBe(false);
+  expect(validDetachedFindingsSummary({ ...summary, other: 1 }, 20_000)).toBe(false);
 });
