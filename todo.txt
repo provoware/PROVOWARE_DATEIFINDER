@@ -1,17 +1,18 @@
 # PROVOWARE DateiFinder – offene Punkte
 
 ## Aktueller Sicherheits-Checkpoint – 09.12.2026
-Basis: Main 86448b4, Push-Quality 48357010444 PASS; #123 integriert (Quality 48355926886, Hardening 48355926786; 84 Unit-, 27 Transaktions-, 82 UI-, 2 Golden-Tests). Kein offener PR auf der Basis.
+Basis: Main d6b356c, Push-Quality 48361969062 PASS; #124 integriert (Quality 48360026176, Hardening 48360026306; 84 Unit-, 34 Transaktions-, 82 UI-, 2 Golden-Tests). Kein offener PR auf der Basis.
 [x] RC-02.1 – Quell-/Mount-Identität, produktiver Vorabcheck (#118).
 [x] RC-02.2a – isolierter Transaktionskern (#119).
 [x] RC-02.2b.1 – isoliertes Publikationsprotokoll (#120).
 [x] RC-02.2b.2a – isolierte Metadaten-Rücknahme (#121).
 [x] RC-02.2b.2b.1 – read-only Wiederanlaufdiagnose (#122).
-[x] RC-02.2b.2b.2a – aktive Kopier-Recovery vor Publikation, bestätigtes Staging (#123).
-[~] RC-02.2b.2b.2b.1 – separater privater persistenter Freigabespeicher mit exklusivem Sessionrecord, striktem begrenztem Parser, Bindung an Original und Boot sowie Test mit eigenem Kindprozess. Sechs neue Regressionen einschließlich Sessionbindung; CI offen.
-[ ] RC-02.2b.2b.2b.2 – vertrauenswürdige produktive Session-Discovery, Reservierungsidentität, gezielte Auflösung unterbrochener Kopier-Recovery, Recovery nach Publikation/Rücknahme, Metadatenstrategie und größenunabhängiger Stream.
+[x] RC-02.2b.2b.2a – aktive Kopier-Recovery vor Publikation (#123).
+[x] RC-02.2b.2b.2b.1 – privater persistenter Freigabespeicher und regulärer Prozess-Wiederanlauf (#124).
+[~] RC-02.2b.2b.2b.2 – Recovery-Kopie vor Veröffentlichung mit persistenter Session-/Inode-/Mount-Identität binden; read-only Zustandsdiagnose; drei zusätzliche Tests einschließlich SIGKILL vor/nach Veröffentlichung. CI offen.
+[ ] RC-02.2b.2b.2b.3 – bestätigte Auflösung unterbrochener Recovery, produktive Session-Discovery, Reservierungsidentität, Recovery nach Papierkorbpublikation/Rücknahme, Metadaten und größenunabhängiger Stream.
 [ ] RC-02.2b – Produktivintegration: sichere Trash-Discovery, Originalpfad, reale Datenträger, keine Löschfallbacks.
-[ ] RC-03 – echte erzwungene Prozessabbruch-/Remount-/Stromausfalltests, Recovery-UI und native Kubuntu/Wayland-Abnahme zuletzt.
+[ ] RC-03 – echte Remount-/Stromausfalltests, Recovery-UI und native Kubuntu/Wayland-Abnahme zuletzt.
 Alle Testlabor-Abschlüsse sind keine Produktiv- oder Releasefreigabe. Frühere CI-Nachträge darunter sind historische Momentaufnahmen.
 
 
@@ -372,3 +373,7 @@ REQUIRES: Abschluss des eingefrorenen PR-Plans #99/#103; Hardening 48097494958 s
 ## Bestandsabgleich der offenen Issues · 09.12.2026
 - [x] #36 technische Tauri-Konsolidierung und Refactorings: #103, #110, #111, #113 integriert und jeweilige PR-/Main-CI verifiziert; aktuelle Lockfiles und tatsächliche Verwendung der Sortier-/Theme-Helfer auf Main 86448b4 geprüft. Issue geschlossen. Native Paketierung/Dialog-/Startprüfung bleibt in der übergreifenden P1-Abschlussaufgabe offen.
 - [ ] #102 UX: Paket A (Lesbarkeit) und zugängliche Namen aus B integriert, C bestehende Einstellungswege begründet erhalten. Offene optische Icon-Inventur, native KDE/WebKit-Darstellung und native Einstellungspersistenz im Issue dokumentiert; kein ungeprüfter Abschluss.
+
+## RC-02.2b.2b.2b.2 – Recovery-Identität und Unterbrechungsdiagnose (09.12.2026)
+- #124 auf d6b356c integriert, Main Quality 48361969062 vollständig PASS; 202 Tests auf geprüftem PR-HEAD 99443f1. Neuer persistenter Record 91-recovery-identity wird nach fsync der privaten Kopie und vor Veröffentlichung exklusiv angelegt. Strikter JSON-Parser, 4096-Byte-Limit, Session, Gerät/Inode, Mount, Größe/mtime, private Rechte und exakte Bytes. Read-only Diagnose prüft die unabhängig erfasste Freigabe, Staging-Payload und Marker; unterscheidet beobachtete private, veröffentlichte und abgeschlossene Kopie. Unklare Zustände bleiben NeedsReview, keine Mutation durch Diagnose. Drei Regressionen: Ersatzkopie mit gleichen Bytes, Kollision/fehlende Identität, SIGKILL des isolierten Kindes vor und nach Veröffentlichung; zehn Sekunden Budget je Kind. 37 Transaktionsregressionen vorgesehen, CI offen.
+- Grenzen: Beobachtung ist kein Authentizitätsnachweis gegen gleichberechtigte Prozesse oder Inode-Wiederverwendung. Keine automatisierte Wiederaufnahme, keine Abschlussmarker nach Diagnose, keine produktive Discovery, keine Metadaten-Wiederherstellung, 1-MiB-Fixture-Limit. SIGKILL ist keine Stromausfall-/Remount-Prüfung. RC-02.2b.2b.2b.3 und RC-03 bleiben offen.
