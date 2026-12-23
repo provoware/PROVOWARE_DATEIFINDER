@@ -1719,7 +1719,6 @@ fn persistent_approval_refuses_renamed_session_record() {
     assert_eq!(fs::read(stage.join("payload")).unwrap(), b"original");
 }
 
-
 // The identity record is durable before publication. Inode and exact bytes
 // are observational evidence, not authentication against a same-UID attacker.
 #[derive(Deserialize, Serialize)]
@@ -1851,7 +1850,8 @@ fn inspect_recovery_copy(approval: &RecoveryApproval) -> io::Result<RecoveryObse
     let Some(bytes) = read_record(&stage, "91-recovery-identity", 4096)? else {
         return Ok(NeedsReview);
     };
-    let identity: RecoveryCopyIdentity = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+    let identity: RecoveryCopyIdentity =
+        serde_json::from_slice(&bytes).map_err(io::Error::other)?;
     if identity.mount != intent.mount_id || identity.device != intent.stage_device {
         return Ok(NeedsReview);
     }
@@ -1924,7 +1924,10 @@ fn recovery_observation_refuses_collision_and_missing_identity() {
         RecoveryObservation::NeedsReview
     );
     assert_eq!(fs::read(&original).unwrap(), b"foreign");
-    assert_eq!(fs::read(stage.join("91-recovery-copy")).unwrap(), b"original");
+    assert_eq!(
+        fs::read(stage.join("91-recovery-copy")).unwrap(),
+        b"original"
+    );
     assert_eq!(fs::read(stage.join("payload")).unwrap(), b"original");
 }
 
@@ -2007,7 +2010,10 @@ fn recovery_observation_survives_sigkill_at_publication_boundaries() {
         assert!(recover_staged_copy(&approval, true, || Ok(()), || Ok(())).is_err());
         if phase == "before" {
             assert!(!original.exists());
-            assert_eq!(fs::read(stage.join("91-recovery-copy")).unwrap(), b"original");
+            assert_eq!(
+                fs::read(stage.join("91-recovery-copy")).unwrap(),
+                b"original"
+            );
         } else {
             assert_eq!(fs::read(&original).unwrap(), b"original");
             assert!(!stage.join("91-recovery-copy").exists());
