@@ -1,6 +1,12 @@
 # PROVOWARE DateiFinder – offene Punkte
 
-## Aktueller Sicherheits-Checkpoint – 09.12.2026
+## Abhängigkeits- und CI-Abgleich 29.12.2026 (Kandidat)
+[x] #137 libc und #134 Playwright übernommen; #134 Main-Quality erster Rust-Lauf fehlerhaft, Wiederprüfung PASS. #138 erfasst die noch ungeklärte WouldBlock-Ursache; keine Schutzlogik gelockert.
+[x] #136 Vite 8.4.6 in main, aktualisierte PR-Quality und Hardening PASS; Main-Quality 52568248447 PASS.
+[x] Node-Paketvertrag deckt Vite/Rolldown ab (20.19 innerhalb 20.x oder >=22.12); Lockfile, README und Test synchronisiert. Starter behält engere gerade Linux-LTS-Politik; Rust 1.92 laut Cargo.toml.
+[ ] Aktuelle PR-/Main-CI und übrige Abhängigkeitsupdates einzeln abnehmen. #138 reproduzieren und ursächlich beheben; keine Produktiv- oder Stable-Freigabe.
+
+## Historischer Sicherheits-Checkpoint – 09.12.2026
 Basis: Main d6b356c, Push-Quality 48361969062 PASS; #124 integriert (Quality 48360026176, Hardening 48360026306; 84 Unit-, 34 Transaktions-, 82 UI-, 2 Golden-Tests). Kein offener PR auf der Basis.
 [x] RC-02.1 – Quell-/Mount-Identität, produktiver Vorabcheck (#118).
 [x] RC-02.2a – isolierter Transaktionskern (#119).

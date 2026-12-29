@@ -107,7 +107,7 @@ Dateinamen in der Trefferliste sind in kompakten und mobilen Ansichten mindesten
 
 ## Schnellstart
 
-Voraussetzungen: Node.js >= 20.19, Rust >= 1.90 und die Tauri-Systempakete für das jeweilige Betriebssystem.
+Voraussetzungen: Node.js 20.19+ innerhalb 20.x oder ab 22.12 (Vite-/Rolldown-Paketvertrag), Rust >= 1.92 und die Tauri-Systempakete. Der Linux-Starter akzeptiert bewusst nur die passenden geraden Hauptversionen (20.19+, 22.12+, 24+); empfohlen: Node.js 24 LTS.
 
 ### Empfohlen: Linux Mint, Kubuntu und Ubuntu
 
@@ -130,8 +130,7 @@ Diagnoseprotokoll wird jeweils im Terminal angezeigt und unter
 `$XDG_STATE_HOME`).
 
 Die automatische Systemreparatur ist bewusst auf Tauri 2 unter Debian-basiertem
-Linux begrenzt. Fehlt eine geeignete Node.js-Version und ist kein `nvm`
-vorinstalliert, verweist der Assistent auf die manuelle Node.js-Installation.
+Linux begrenzt. Fehlt eine geeignete Node.js-Version, kann der Assistent nach Zustimmung die Node.js-24-LTS-Laufzeit für geprüfte Debian-/Ubuntu-Systeme (x64/arm64) lokal mit offizieller SHA-256-Prüfsumme installieren, ohne das System-Node zu ersetzen; bei nicht unterstützten Systemen bleibt die manuelle Installation.
 Er kann keine Projektfehler im Quellcode selbstständig beheben.
 
 **Falls Port 1420 bereits belegt ist:** Der Assistent prüft zuerst den
