@@ -1,6 +1,10 @@
 # PROVOWARE DateiFinder
 
-## Aktueller Entwicklungsstand – 09.12.2026
+## CI-Sicherheitscheckpoint – Kandidat, 29.12.2026
+- Main `910bbb5c`, Quality 52568248447 PASS. Wiederholte `WouldBlock`-Fehler in #134, #132 und #133 erfordern #138; Abhängigkeiten erst nach Evidenz weiter integrieren.
+- Isoliertes Transaktionslabor: exklusiver nichtblockierender Flock bleibt erhalten; neuer Scope-Guard gibt die Sperre explizit am Scope-Ende frei, auch wenn ein geerbter Deskriptor kurz offen bleibt. Mechanismus auf Linux isoliert reproduziert, Rust/CI-Prüfung ausstehend; Fehlerursache der CI-Rennen noch nicht abschließend bestätigt. Kein Eingriff in den produktiven GIO-Pfad.
+
+## Historischer Entwicklungsstand – 09.12.2026
 - Verifizierte Basis: Main `d6b356c`, Push-Quality 48361969062 vollständig PASS. PR #124 integriert; 202 nachgewiesene Tests (84 Rust-Unit, 34 Transaktion, 82 UI, 2 Golden) auf dem geprüften PR-Dateibaum.
 - Der produktive Papierkorb bleibt beim bisherigen GIO-Pfad mit Quell-/Mount-Prüfung. Das Transaktionslabor ist nicht in der Oberfläche aktiviert.
 - Nächste Iteration: vor Veröffentlichung der Recovery-Kopie persistente Identität mit Session, Gerät, Inode, Mount, Größe und mtime; erneute Byteprüfung anhand separater Freigabe. Read-only Diagnose unterscheidet private Kopie, veröffentlichte Kopie und bestätigten Abschluss. Drei zusätzliche Regressionen einschließlich gezieltem SIGKILL eines isolierten Kindprozesses vor/nach Veröffentlichung; CI offen.

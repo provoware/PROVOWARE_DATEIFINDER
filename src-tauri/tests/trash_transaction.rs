@@ -106,7 +106,7 @@ enum Outcome {
 
 struct Transaction {
     parent: File,
-    stage: File,
+    stage: LockedDirectory,
     source: File,
     original: PathBuf,
     name: OsString,
@@ -144,7 +144,7 @@ impl Transaction {
         let stage_access = fd_path(&parent).join(stage_name);
         fs::DirBuilder::new().mode(0o700).create(&stage_access)?;
         let stage = open_directory(&stage_access)?;
-        lock_stage(&stage)?;
+        let stage = lock_stage(stage)?;
         let stage_meta = stage.metadata()?;
         // SAFETY: geteuid has no arguments.
         let uid = unsafe { libc::geteuid() };
@@ -1135,15 +1135,63 @@ fn restart_observes_withdrawn_metadata_without_retry() {
 // persistent trust store. No journal alone may authorize writing a file.
 const RECOVERY_FIXTURE_LIMIT: u64 = 1024 * 1024;
 
-fn lock_stage(stage: &File) -> io::Result<()> {
-    // SAFETY: the live descriptor is owned by the caller. Closing it releases
-    // this cooperative, nonblocking lock; no lock file is removed.
+struct LockedDirectory(File);
+
+impl std::ops::Deref for LockedDirectory {
+    type Target = File;
+
+    fn deref(&self) -> &File {
+        &self.0
+    }
+}
+
+impl Drop for LockedDirectory {
+    fn drop(&mut self) {
+        // A fork in another test thread can temporarily inherit this open file
+        // description before exec closes its CLOEXEC descriptor. Closing only
+        // our handle may therefore leave the lock held. Explicitly unlock at
+        // the end of the protected scope; the child never uses this handle.
+        // SAFETY: the File remains owned and open throughout this syscall.
+        loop {
+            let result = unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+            if result == 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+                break;
+            }
+        }
+        // File drop still closes the descriptor even on unexpected errors.
+    }
+}
+
+fn lock_stage(stage: File) -> io::Result<LockedDirectory> {
+    // SAFETY: the live descriptor is owned here; failure closes it and
+    // successful acquisition transfers it to the exclusive scope guard.
     let result = unsafe { libc::flock(stage.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
     if result == 0 {
-        Ok(())
+        Ok(LockedDirectory(stage))
     } else {
         Err(io::Error::last_os_error())
     }
+}
+
+#[test]
+fn recovery_lock_releases_while_inherited_description_remains_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let guard = lock_stage(open_directory(dir.path()).unwrap()).unwrap();
+    // Model a temporary inherited descriptor without nondeterministic fork timing.
+    let inherited = guard.try_clone().unwrap();
+    match lock_stage(open_directory(dir.path()).unwrap()) {
+        Err(error) => assert_eq!(error.kind(), io::ErrorKind::WouldBlock),
+        Ok(_) => panic!("a second owner must not acquire the protected directory"),
+    }
+    drop(guard);
+    let next = lock_stage(open_directory(dir.path()).unwrap()).unwrap();
+    drop(inherited);
+    match lock_stage(open_directory(dir.path()).unwrap()) {
+        Err(error) => assert_eq!(error.kind(), io::ErrorKind::WouldBlock),
+        Ok(_) => panic!("the independent owner must retain its exclusive lock"),
+    }
+    drop(next);
+    assert!(lock_stage(open_directory(dir.path()).unwrap()).is_ok());
 }
 
 struct RecoveryApproval {
@@ -1230,7 +1278,7 @@ fn recover_staged_copy(
     let parent = open_directory(parent_path)?;
     let stage_path = parent_path.join(".dateifinder-transaction-fixture");
     let stage = private_trash_directory(&stage_path)?;
-    lock_stage(&stage)?;
+    let stage = lock_stage(stage)?;
     if inspect_restart(original, &approval.session)? != RestartState::StagedObserved
         || read_record(&stage, "00-intent.json", 65536)?.as_deref()
             != Some(approval.intent.as_slice())
@@ -1454,7 +1502,7 @@ fn approval_store(store: &Path, original: &Path, session: &str) -> io::Result<Fi
 
 fn persist_approval(tx: &Transaction, store: &Path, session: &str) -> io::Result<()> {
     let directory = approval_store(store, &tx.original, session)?;
-    lock_stage(&directory)?;
+    let directory = lock_stage(directory)?;
     if inspect_restart(&tx.original, session)? != RestartState::OriginalObserved {
         return Err(invalid("approval must precede staging"));
     }
@@ -1478,7 +1526,7 @@ fn persist_approval(tx: &Transaction, store: &Path, session: &str) -> io::Result
 
 fn load_approval(store: &Path, original: &Path, session: &str) -> io::Result<RecoveryApproval> {
     let directory = approval_store(store, original, session)?;
-    lock_stage(&directory)?;
+    let directory = lock_stage(directory)?;
     let cap =
         APPROVAL_MAGIC.len() + 1 + 64 + 4 + APPROVAL_INTENT_LIMIT + RECOVERY_FIXTURE_LIMIT as usize;
     let record = read_record(&directory, &format!("{session}.approval"), cap)?
@@ -1798,7 +1846,7 @@ fn inspect_recovery_copy(approval: &RecoveryApproval) -> io::Result<RecoveryObse
     let parent = open_directory(parent_path)?;
     let stage_path = parent_path.join(".dateifinder-transaction-fixture");
     let stage = private_trash_directory(&stage_path)?;
-    lock_stage(&stage)?;
+    let stage = lock_stage(stage)?;
     let intent: Intent = serde_json::from_slice(&approval.intent).map_err(io::Error::other)?;
     let p = parent.metadata()?;
     let st = stage.metadata()?;
