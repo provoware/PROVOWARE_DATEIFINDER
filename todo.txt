@@ -1,12 +1,22 @@
 # PROVOWARE DateiFinder – offene Punkte
 
-## P0 – #138, Recovery-Labor-Sperren (29.12.2026)
-[~] OBSERVED: Main-Job 52566382664 sowie PR-Jobs 162654590432/162654669325 meldeten WouldBlock bei unterschiedlichen Recovery-Beobachtungen; Main-Wiederholung PASS. REPRODUCED: Eine duplizierte offene Dateibeschreibung hält Linux-flock nach close des ursprünglichen Deskriptors fest; explizites Unlock löst es. Fork/exec-Rennen als konkrete Hypothese, CI-Kausalität noch nicht bestätigt.
+## P0 – #138, Recovery-Labor-Sperren (29.12.2026) — technisch abgeschlossen
+[x] OBSERVED: Main-Job 52566382664 sowie PR-Jobs 162654590432/162654669325 meldeten WouldBlock bei unterschiedlichen Recovery-Beobachtungen; Main-Wiederholung PASS. REPRODUCED: Eine duplizierte offene Dateibeschreibung hält Linux-flock nach close des ursprünglichen Deskriptors fest; explizites Unlock löst es. Fork/exec-Mechanismus mit synchronisiertem Kind reproduziert; historische Scheduler-Reihenfolge nicht aufgezeichnet.
 [x] Implementiert: RAII-Guard für alle fünf Sperrstellen im isolierten Labor; Negativtest hält geerbten Deskriptor offen, zweiter unabhängiger Zugriff bleibt während exklusiver Besitzzeit gesperrt.
 [x] Quality 52569745629 und Hardening 52569745639 am `e6235ae`: jeweils 84 Unit- + 38 Transaktionstests PASS einschließlich Sperr-Negativtest; Frontend/UI/Golden PASS. Linux-Fork-Experiment mit synchronisiertem Kind: close-only EAGAIN, Unlock erfolgreich; Ausschluss bis Scope-Ende nachgewiesen.
-[~] Verpflichtendes Recovery-Gate: zehn vollständige Durchläufe, acht Testthreads, 5-Minuten-Limit, kein Retry/continue-on-error. Neue HEAD-CI und Main-CI noch prüfen. Historische CI-Interleaving-Reihenfolge nicht aufgezeichnet; keine Produktionsfreigabe.
+[x] Verpflichtendes Recovery-Gate: zehn vollständige Durchläufe à 38 Tests, acht Testthreads, 5-Minuten-Limit, kein Retry/continue-on-error. PR #140 Quality 52571871095, Hardening 52571871094 und Main 52572712680 PASS. #138 geschlossen, keine Produktionsfreigabe.
 
-## Aktueller Sicherheits-Checkpoint – 09.12.2026
+## Abhängigkeits- und CI-Abgleich 29.12.2026
+[x] #137 libc, #134 Playwright, #136 Vite übernommen. #134 früherer Main-Lauf WouldBlock, nach #140 technisch behoben.
+[x] #129 serde_json 1.0.157 — 271f99d; PR Quality 52572941278, Hardening 52572941248; Main 52573844055 PASS.
+[x] #128 serde 1.0.230 — 5c6ef7a; PR Quality 52574062400, Hardening 52574062424; Main 52575336478 PASS.
+[x] #132 Tauri CLI 2.13.1 — 2f94f6a; PR Quality 52575569060, Hardening 52575569027; Main 52576700700 PASS.
+[x] #133 TypeScript 7.1.2 — 720e927; PR Quality 52577068107, Hardening 52577068108; Main 52577882286 PASS.
+[x] #135 tauri-build 2.8.1 — b7c06b5; PR Quality 52578963253, Hardening 52578963251 PASS; [maßgebliche Main-Nachprüfung 52580078753](https://github.com/provoware/PROVOWARE_DATEIFINDER/actions/runs/52580078753). Bot-Rebase/recreate ohne Änderung; normaler Aktualisierungscommit 274c689 mit beiden Eltern, Originaldelta erhalten; 434 Pakete, 1414 Referenzen lokal auflösbar; keine Force-Aktualisierung.
+[x] Node-Paketvertrag deckt Vite/Rolldown ab (20.19 innerhalb 20.x oder >=22.12); Lockfile, README und Test synchronisiert. Starter behält engere gerade Linux-LTS-Politik; Rust 1.92 laut Cargo.toml.
+CI-Gate #139: vollständige PR-CI und Main-Nachprüfung vorgeschrieben; maßgebliches Ergebnis am PR. Hardware-/Kubuntu-/Produktfreigabe ausdrücklich separat.
+
+## Historischer Sicherheits-Checkpoint – 09.12.2026
 Basis: Main d6b356c, Push-Quality 48361969062 PASS; #124 integriert (Quality 48360026176, Hardening 48360026306; 84 Unit-, 34 Transaktions-, 82 UI-, 2 Golden-Tests). Kein offener PR auf der Basis.
 [x] RC-02.1 – Quell-/Mount-Identität, produktiver Vorabcheck (#118).
 [x] RC-02.2a – isolierter Transaktionskern (#119).

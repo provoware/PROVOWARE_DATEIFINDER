@@ -1,8 +1,10 @@
 # PROVOWARE DateiFinder
 
-## CI-Sicherheitscheckpoint – Kandidat, 29.12.2026
-- Main `910bbb5c`, Quality 52568248447 PASS. Wiederholte `WouldBlock`-Fehler in #134, #132 und #133 erfordern #138; Abhängigkeiten erst nach Evidenz weiter integrieren.
-- Isoliertes Transaktionslabor: exklusiver nichtblockierender Flock bleibt erhalten; neuer Scope-Guard gibt die Sperre explizit am Scope-Ende frei, auch wenn ein geerbter Deskriptor kurz offen bleibt. Linux-Fork/Deskriptor-Vererbung reproduziert: close-only → EAGAIN, explizites Unlock → unabhängiger Zugriff möglich. Quality 52569745629 und Hardening 52569745639 auf `e6235ae` PASS (je 84 Unit- und 38 Transaktionstests). Ein zusätzliches verpflichtendes Gate wiederholt die Transaktionssuite zehnmal mit acht Testthreads; Ergebnis am neuen HEAD separat prüfen. Die konkrete historische CI-Interleaving-Reihenfolge ist nicht aufgezeichnet. Kein Eingriff in den produktiven GIO-Pfad.
+## CI-Sicherheitscheckpoint – 29.12.2026
+- #138 technisch abgeschlossen: #140 squash `f07c282`, Main-Quality [52572712680](https://github.com/provoware/PROVOWARE_DATEIFINDER/actions/runs/52572712680) PASS. Fehler im isolierten Recovery-Labor, keine Änderung des produktiven GIO-Pfads.
+- Isoliertes Transaktionslabor: exklusiver nichtblockierender Flock bleibt erhalten; neuer Scope-Guard gibt die Sperre explizit am Scope-Ende frei, auch wenn ein geerbter Deskriptor kurz offen bleibt. Linux-Fork/Deskriptor-Vererbung reproduziert: close-only → EAGAIN, explizites Unlock → unabhängiger Zugriff möglich. Quality 52569745629 und Hardening 52569745639 auf `e6235ae` PASS (je 84 Unit- und 38 Transaktionstests). Verpflichtendes Gate: zehnmal 38 Transaktionstests mit acht Testthreads, 380/380 auf `a5b68c1` (Hardening 52571871094) sowie auf allen fünf folgenden Abhängigkeits-PRs erfolgreich. Die konkrete historische CI-Interleaving-Reihenfolge ist nicht aufgezeichnet. Kein Eingriff in den produktiven GIO-Pfad.
+
+- Abhängigkeiten einzeln per Squash integriert: #129 serde_json 1.0.157, #128 serde 1.0.230, #132 Tauri CLI 2.13.1, #133 TypeScript 7.1.2, #135 tauri-build 2.8.1. Sämtliche PR-Quality-/Hardening-Gates PASS; letzte Abhängigkeitsbasis `b7c06b5`, [maßgebliche Main-Quality 52580078753](https://github.com/provoware/PROVOWARE_DATEIFINDER/actions/runs/52580078753). Keine Produktiv-/Stable- oder Kubuntu-Abnahme.
 
 ## Historischer Entwicklungsstand – 09.12.2026
 - Verifizierte Basis: Main `d6b356c`, Push-Quality 48361969062 vollständig PASS. PR #124 integriert; 202 nachgewiesene Tests (84 Rust-Unit, 34 Transaktion, 82 UI, 2 Golden) auf dem geprüften PR-Dateibaum.
@@ -111,7 +113,7 @@ Dateinamen in der Trefferliste sind in kompakten und mobilen Ansichten mindesten
 
 ## Schnellstart
 
-Voraussetzungen: Node.js >= 20.19, Rust >= 1.90 und die Tauri-Systempakete für das jeweilige Betriebssystem.
+Voraussetzungen: Node.js 20.19+ innerhalb 20.x oder ab 22.12 (Vite-/Rolldown-Paketvertrag), Rust >= 1.92 und die Tauri-Systempakete. Der Linux-Starter akzeptiert bewusst nur die passenden geraden Hauptversionen (20.19+, 22.12+, 24+); empfohlen: Node.js 24 LTS.
 
 ### Empfohlen: Linux Mint, Kubuntu und Ubuntu
 
@@ -134,8 +136,7 @@ Diagnoseprotokoll wird jeweils im Terminal angezeigt und unter
 `$XDG_STATE_HOME`).
 
 Die automatische Systemreparatur ist bewusst auf Tauri 2 unter Debian-basiertem
-Linux begrenzt. Fehlt eine geeignete Node.js-Version und ist kein `nvm`
-vorinstalliert, verweist der Assistent auf die manuelle Node.js-Installation.
+Linux begrenzt. Fehlt eine geeignete Node.js-Version, kann der Assistent nach Zustimmung die Node.js-24-LTS-Laufzeit für geprüfte Debian-/Ubuntu-Systeme (x64/arm64) lokal mit offizieller SHA-256-Prüfsumme installieren, ohne das System-Node zu ersetzen; bei nicht unterstützten Systemen bleibt die manuelle Installation.
 Er kann keine Projektfehler im Quellcode selbstständig beheben.
 
 **Falls Port 1420 bereits belegt ist:** Der Assistent prüft zuerst den
