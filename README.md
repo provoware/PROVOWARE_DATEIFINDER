@@ -2,7 +2,7 @@
 
 ## CI-Sicherheitscheckpoint – Kandidat, 29.12.2026
 - Main `910bbb5c`, Quality 52568248447 PASS. Wiederholte `WouldBlock`-Fehler in #134, #132 und #133 erfordern #138; Abhängigkeiten erst nach Evidenz weiter integrieren.
-- Isoliertes Transaktionslabor: exklusiver nichtblockierender Flock bleibt erhalten; neuer Scope-Guard gibt die Sperre explizit am Scope-Ende frei, auch wenn ein geerbter Deskriptor kurz offen bleibt. Mechanismus auf Linux isoliert reproduziert, Rust/CI-Prüfung ausstehend; Fehlerursache der CI-Rennen noch nicht abschließend bestätigt. Kein Eingriff in den produktiven GIO-Pfad.
+- Isoliertes Transaktionslabor: exklusiver nichtblockierender Flock bleibt erhalten; neuer Scope-Guard gibt die Sperre explizit am Scope-Ende frei, auch wenn ein geerbter Deskriptor kurz offen bleibt. Linux-Fork/Deskriptor-Vererbung reproduziert: close-only → EAGAIN, explizites Unlock → unabhängiger Zugriff möglich. Quality 52569745629 und Hardening 52569745639 auf `e6235ae` PASS (je 84 Unit- und 38 Transaktionstests). Ein zusätzliches verpflichtendes Gate wiederholt die Transaktionssuite zehnmal mit acht Testthreads; Ergebnis am neuen HEAD separat prüfen. Die konkrete historische CI-Interleaving-Reihenfolge ist nicht aufgezeichnet. Kein Eingriff in den produktiven GIO-Pfad.
 
 ## Historischer Entwicklungsstand – 09.12.2026
 - Verifizierte Basis: Main `d6b356c`, Push-Quality 48361969062 vollständig PASS. PR #124 integriert; 202 nachgewiesene Tests (84 Rust-Unit, 34 Transaktion, 82 UI, 2 Golden) auf dem geprüften PR-Dateibaum.
