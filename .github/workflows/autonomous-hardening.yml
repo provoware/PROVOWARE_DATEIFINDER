@@ -98,6 +98,16 @@ jobs:
           cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
           cargo test --locked --manifest-path src-tauri/Cargo.toml
 
+      - name: RECOVERY - repeated parallel transaction suite
+        id: recovery
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          for round in {1..10}; do
+            echo "Recovery parallel round ${round}/10 (8 test threads)"
+            cargo test --locked --manifest-path src-tauri/Cargo.toml --test trash_transaction -- --test-threads=8
+          done
+
       - name: STRESS - 100000 matcher cases
         id: stress
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml tests::matcher_stays_stable_under_large_input_volume -- --exact
@@ -125,6 +135,7 @@ jobs:
         env:
           QUICK_RESULT: ${{ steps.quick.outcome }}
           DEEP_RESULT: ${{ steps.deep.outcome }}
+          RECOVERY_RESULT: ${{ steps.recovery.outcome }}
           STRESS_RESULT: ${{ steps.stress.outcome }}
           SECURITY_RESULT: ${{ steps.security.outcome }}
           UI_RESULT: ${{ steps.ui.outcome }}
@@ -140,6 +151,7 @@ jobs:
             echo "Actual step outcomes (success/failure/skipped/cancelled):"
             echo "- SCHNELL: $QUICK_RESULT"
             echo "- TIEF: $DEEP_RESULT"
+            echo "- RECOVERY parallel: $RECOVERY_RESULT"
             echo "- STRESS: $STRESS_RESULT"
             echo "- SECURITY: $SECURITY_RESULT"
             echo "- UI-E2E and 200%-LAYOUT: $UI_RESULT"

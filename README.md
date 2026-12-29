@@ -1,6 +1,12 @@
 # PROVOWARE DateiFinder
 
-## Aktueller Entwicklungsstand – 09.12.2026
+## CI-Sicherheitscheckpoint – 29.12.2026
+- #138 technisch abgeschlossen: #140 squash `f07c282`, Main-Quality [52572712680](https://github.com/provoware/PROVOWARE_DATEIFINDER/actions/runs/52572712680) PASS. Fehler im isolierten Recovery-Labor, keine Änderung des produktiven GIO-Pfads.
+- Isoliertes Transaktionslabor: exklusiver nichtblockierender Flock bleibt erhalten; neuer Scope-Guard gibt die Sperre explizit am Scope-Ende frei, auch wenn ein geerbter Deskriptor kurz offen bleibt. Linux-Fork/Deskriptor-Vererbung reproduziert: close-only → EAGAIN, explizites Unlock → unabhängiger Zugriff möglich. Quality 52569745629 und Hardening 52569745639 auf `e6235ae` PASS (je 84 Unit- und 38 Transaktionstests). Verpflichtendes Gate: zehnmal 38 Transaktionstests mit acht Testthreads, 380/380 auf `a5b68c1` (Hardening 52571871094) sowie auf allen fünf folgenden Abhängigkeits-PRs erfolgreich. Die konkrete historische CI-Interleaving-Reihenfolge ist nicht aufgezeichnet. Kein Eingriff in den produktiven GIO-Pfad.
+
+- Abhängigkeiten einzeln per Squash integriert: #129 serde_json 1.0.157, #128 serde 1.0.230, #132 Tauri CLI 2.13.1, #133 TypeScript 7.1.2, #135 tauri-build 2.8.1. Sämtliche PR-Quality-/Hardening-Gates PASS; letzte Abhängigkeitsbasis `b7c06b5`, [maßgebliche Main-Quality 52580078753](https://github.com/provoware/PROVOWARE_DATEIFINDER/actions/runs/52580078753). Keine Produktiv-/Stable- oder Kubuntu-Abnahme.
+
+## Historischer Entwicklungsstand – 09.12.2026
 - Verifizierte Basis: Main `d6b356c`, Push-Quality 48361969062 vollständig PASS. PR #124 integriert; 202 nachgewiesene Tests (84 Rust-Unit, 34 Transaktion, 82 UI, 2 Golden) auf dem geprüften PR-Dateibaum.
 - Der produktive Papierkorb bleibt beim bisherigen GIO-Pfad mit Quell-/Mount-Prüfung. Das Transaktionslabor ist nicht in der Oberfläche aktiviert.
 - Nächste Iteration: vor Veröffentlichung der Recovery-Kopie persistente Identität mit Session, Gerät, Inode, Mount, Größe und mtime; erneute Byteprüfung anhand separater Freigabe. Read-only Diagnose unterscheidet private Kopie, veröffentlichte Kopie und bestätigten Abschluss. Drei zusätzliche Regressionen einschließlich gezieltem SIGKILL eines isolierten Kindprozesses vor/nach Veröffentlichung; CI offen.
