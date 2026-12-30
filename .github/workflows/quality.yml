@@ -34,6 +34,9 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
 
+      - name: CI fingerprint and evidence security tests
+        run: node --test tests/ci-fingerprint.test.mjs tests/ci-evidence.test.mjs tests/ci-github-validator.test.mjs
+
       - name: Install locked frontend dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
 
