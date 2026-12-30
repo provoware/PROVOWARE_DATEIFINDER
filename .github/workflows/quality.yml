@@ -46,10 +46,7 @@ jobs:
       - name: File action name validation contracts
         run: node --experimental-strip-types --test tests/file-action-names.test.mjs
 
-      - name: TypeScript gate
-        run: npm run typecheck
-
-      - name: Production build gate
+      - name: TypeScript and production build gate
         run: npm run build
 
   visual:
