@@ -405,11 +405,15 @@ fn sync_destination_directory(destination: &Path) -> Result<(), String> {
         })
 }
 
+struct TransferPaths<'a> {
+    destination: &'a Path,
+    staged: &'a Path,
+}
+
 fn transfer_one<F>(
     source: &Path,
     source_metadata: &Metadata,
-    destination: &Path,
-    staged: &Path,
+    paths: TransferPaths<'_>,
     remove_original: bool,
     cancel: &AtomicBool,
     meter: &mut ByteProgress<'_, F>,
@@ -418,6 +422,7 @@ fn transfer_one<F>(
 where
     F: FnMut(usize, usize, u64, u64, &str),
 {
+    let TransferPaths { destination, staged } = paths;
     cancelled(cancel)?;
     let phase = if remove_original {
         "Datei wird verschoben"
@@ -617,8 +622,10 @@ where
         if let Err(error) = transfer_one(
             source,
             metadata,
-            &final_path,
-            &stage,
+            TransferPaths {
+                destination: &final_path,
+                staged: &stage,
+            },
             options.kind == ActionKind::Move,
             cancel,
             &mut meter,
@@ -1065,8 +1072,10 @@ mod tests {
         let result = transfer_one(
             &source,
             &metadata,
-            &destination,
-            &staged,
+            TransferPaths {
+                destination: &destination,
+                staged: &staged,
+            },
             true,
             &AtomicBool::new(false),
             &mut meter,
