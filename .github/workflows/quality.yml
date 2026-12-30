@@ -314,12 +314,40 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for result in "$FRONTEND" "$VISUAL" "$RUST"; do
-            test "$result" = success || exit 1
+          validate_evidence() {
+            local result
+            for result in "$1" "$2" "$3"; do
+              [[ "$result" == success ]] || return 1
+            done
+            case "$5" in
+              pull_request) [[ "$4" == success ]] ;;
+              push|workflow_dispatch) [[ "$4" == skipped ]] ;;
+              *) return 1 ;;
+            esac
+          }
+          # Exercise the exact predicate used for the real job outcomes.
+          cases=(success failure cancelled skipped "" unknown)
+          count=0
+          for event in pull_request push workflow_dispatch unknown; do
+            for f in "${cases[@]}"; do
+              for v in "${cases[@]}"; do
+                for r in "${cases[@]}"; do
+                  for h in "${cases[@]}"; do
+                    expected=1
+                    if [[ "$f/$v/$r" == success/success/success ]]; then
+                      case "$event/$h" in
+                        pull_request/success|push/skipped|workflow_dispatch/skipped) expected=0 ;;
+                      esac
+                    fi
+                    actual=1
+                    if validate_evidence "$f" "$v" "$r" "$h" "$event"; then actual=0; fi
+                    [[ "$actual" == "$expected" ]] || { echo "Evidence regression: $event/$f/$v/$r/$h"; exit 1; }
+                    count=$((count+1))
+                  done
+                done
+              done
+            done
           done
-          case "$GITHUB_EVENT_NAME" in
-            pull_request) test "$HARDENING" = success ;;
-            push|workflow_dispatch) test "$HARDENING" = skipped ;;
-            *) exit 1 ;;
-          esac
+          echo "Evidence predicate: $count combinations verified"
+          validate_evidence "$FRONTEND" "$VISUAL" "$RUST" "$HARDENING" "$GITHUB_EVENT_NAME"
           printf 'PASS: required jobs for %s, run %s, attempt %s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
