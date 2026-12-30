@@ -297,3 +297,29 @@ jobs:
             echo "A skipped or failed gate is NOT release evidence."
           } | tee hardening-evidence.md
           cat hardening-evidence.md >> "$GITHUB_STEP_SUMMARY"
+
+  required-evidence:
+    name: Required CI evidence
+    needs: [frontend, visual, rust, hardening]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Reject incomplete or failed required checks
+        env:
+          FRONTEND: ${{ needs.frontend.result }}
+          VISUAL: ${{ needs.visual.result }}
+          RUST: ${{ needs.rust.result }}
+          HARDENING: ${{ needs.hardening.result }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for result in "$FRONTEND" "$VISUAL" "$RUST"; do
+            test "$result" = success || exit 1
+          done
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) test "$HARDENING" = success ;;
+            push|workflow_dispatch) test "$HARDENING" = skipped ;;
+            *) exit 1 ;;
+          esac
+          printf 'PASS: required jobs for %s, run %s, attempt %s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
