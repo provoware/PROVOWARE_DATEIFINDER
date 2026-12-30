@@ -395,9 +395,9 @@ fn commit_without_overwrite(
 }
 
 fn sync_destination_directory(destination: &Path) -> Result<(), String> {
-    let parent = destination.parent().ok_or_else(|| {
-        "Zielverzeichnis fehlt; die Quelle wurde nicht gelöscht.".to_string()
-    })?;
+    let parent = destination
+        .parent()
+        .ok_or_else(|| "Zielverzeichnis fehlt; die Quelle wurde nicht gelöscht.".to_string())?;
     File::open(parent)
         .and_then(|directory| directory.sync_all())
         .map_err(|error| {
