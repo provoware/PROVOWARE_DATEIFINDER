@@ -1,5 +1,11 @@
 # PROVOWARE DateiFinder – offene Punkte
 
+## P0.2 – Draft #141 (30.12.2026)
+[x] Implementierung und drei Tests committed (`3748501`), einschließlich injiziertem Synchronisierungsfehler in transfer_one.
+[ ] CI am finalen HEAD vollständig prüfen; keine Freigabe ohne Testnachweis.
+[ ] Reale Datenträgerabnahme; P0.1 und P0.3 separat absichern.
+
+
 ## P0 – #138, Recovery-Labor-Sperren (29.12.2026) — technisch abgeschlossen
 [x] OBSERVED: Main-Job 52566382664 sowie PR-Jobs 162654590432/162654669325 meldeten WouldBlock bei unterschiedlichen Recovery-Beobachtungen; Main-Wiederholung PASS. REPRODUCED: Eine duplizierte offene Dateibeschreibung hält Linux-flock nach close des ursprünglichen Deskriptors fest; explizites Unlock löst es. Fork/exec-Mechanismus mit synchronisiertem Kind reproduziert; historische Scheduler-Reihenfolge nicht aufgezeichnet.
 [x] Implementiert: RAII-Guard für alle fünf Sperrstellen im isolierten Labor; Negativtest hält geerbten Deskriptor offen, zweiter unabhängiger Zugriff bleibt während exklusiver Besitzzeit gesperrt.
