@@ -394,6 +394,17 @@ fn commit_without_overwrite(
     }
 }
 
+fn sync_destination_directory(destination: &Path) -> Result<(), String> {
+    let parent = destination.parent().ok_or_else(|| {
+        "Zielverzeichnis fehlt; die Quelle wurde nicht gelöscht.".to_string()
+    })?;
+    File::open(parent)
+        .and_then(|directory| directory.sync_all())
+        .map_err(|error| {
+            format!("Zielverzeichnis konnte nicht synchronisiert werden; die Quelle wurde nicht gelöscht: {error}")
+        })
+}
+
 fn transfer_one<F>(
     source: &Path,
     source_metadata: &Metadata,
@@ -434,6 +445,8 @@ where
     // wenn die anschließende Quell-Löschung nicht gelingt.
     new_file_guard.disarm();
     if remove_original {
+        cancelled(cancel)?;
+        sync_destination_directory(destination)?;
         cancelled(cancel)?;
         let current = fs::symlink_metadata(source)
             .map_err(|error| format!("Quelle kann nicht erneut geprüft werden: {error}"))?;
