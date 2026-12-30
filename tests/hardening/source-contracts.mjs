@@ -319,3 +319,13 @@ test("search and file-action events stay targeted to the main webview window", (
     assert.ok(listener?.includes('target: { kind: "WebviewWindow", label: "main" }'), event);
   }
 });
+
+
+test("CI production builds retain the mandatory TypeScript gate without duplicate calls", async () => {
+  const pkg = JSON.parse(await readFile("package.json", "utf8"));
+  assert.equal(pkg.scripts.build, "tsc --noEmit && vite build");
+  for (const workflow of [qualityWorkflow, hardeningWorkflow]) {
+    assert.equal((workflow.match(/^\s*(?:run:\s*)?npm run build\s*$/gmu) ?? []).length, 1);
+    assert.doesNotMatch(workflow, /^\s*(?:run:\s*)?npm run typecheck\s*$/mu);
+  }
+});
