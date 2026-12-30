@@ -601,3 +601,7 @@ Fehlermeldungen für Dateiaktionen unterscheiden verschwundene Quellen und verwe
 
 ## P0.2 – Integrationsnachweis (30.12.2026)
 - PR #141, geprüfter Head `4991f3eba18521bafcd4a859aea7a8bb681ae86e`: Quality 52654726306 und autonomous-hardening 52654726230 vollständig PASS. TransferPaths bündelt Ziel- und Staging-Pfad ohne Änderung der Persistenzlogik; Rustfmt-Korrektur gemäß CI-Diagnose. Dokumentationsnachtrag erfordert erneute CI vor Integration. Keine Releasefreigabe.
+
+
+## CI-Konsolidierung (30.12.2026)
+- Korrektur der Merge-Regression: ein gemeinsamer TypeScript-/Produktionsbuild je Quality-Lauf; Hardening benötigt Frontend und Rust und ist auch auf Main verpflichtend. Source-Contracts laufen im Frontend-Gate. Lokales npm check kompiliert einmal. Eigenständiges manuelles Hardening bleibt vollständig. CI-Abnahme offen; keine PASS-Wiederverwendung oder Releasefreigabe.
