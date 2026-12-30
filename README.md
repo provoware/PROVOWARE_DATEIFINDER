@@ -1,5 +1,9 @@
 # PROVOWARE DateiFinder
 
+## P0.2 – Sicherheitscheckpoint 30.12.2026 (Draft #141)
+- Zielverzeichnis wird vor Quellentfernung synchronisiert. Fehler-Injektionstest auf `3748501` ergänzt: Quelle und Ziel bleiben erhalten, Stage wird bereinigt. Testausführung und CI-Freigabe noch offen. P0.1/P0.3 und reale Datenträgerabnahme bleiben offen.
+
+
 ## CI-Sicherheitscheckpoint – 29.12.2026
 - #138 technisch abgeschlossen: #140 squash `f07c282`, Main-Quality [52572712680](https://github.com/provoware/PROVOWARE_DATEIFINDER/actions/runs/52572712680) PASS. Fehler im isolierten Recovery-Labor, keine Änderung des produktiven GIO-Pfads.
 - Isoliertes Transaktionslabor: exklusiver nichtblockierender Flock bleibt erhalten; neuer Scope-Guard gibt die Sperre explizit am Scope-Ende frei, auch wenn ein geerbter Deskriptor kurz offen bleibt. Linux-Fork/Deskriptor-Vererbung reproduziert: close-only → EAGAIN, explizites Unlock → unabhängiger Zugriff möglich. Quality 52569745629 und Hardening 52569745639 auf `e6235ae` PASS (je 84 Unit- und 38 Transaktionstests). Verpflichtendes Gate: zehnmal 38 Transaktionstests mit acht Testthreads, 380/380 auf `a5b68c1` (Hardening 52571871094) sowie auf allen fünf folgenden Abhängigkeits-PRs erfolgreich. Die konkrete historische CI-Interleaving-Reihenfolge ist nicht aufgezeichnet. Kein Eingriff in den produktiven GIO-Pfad.
@@ -593,3 +597,7 @@ Fehlermeldungen für Dateiaktionen unterscheiden verschwundene Quellen und verwe
 ## RC-02.2b.2b.2b.2 – Recovery-Identität und Unterbrechungsdiagnose (09.12.2026)
 - #124 auf d6b356c integriert, Main Quality 48361969062 vollständig PASS; 202 Tests auf geprüftem PR-HEAD 99443f1. Neuer persistenter Record 91-recovery-identity wird nach fsync der privaten Kopie und vor Veröffentlichung exklusiv angelegt. Strikter JSON-Parser, 4096-Byte-Limit, Session, Gerät/Inode, Mount, Größe/mtime, private Rechte und exakte Bytes. Read-only Diagnose prüft die unabhängig erfasste Freigabe, Staging-Payload und Marker; unterscheidet beobachtete private, veröffentlichte und abgeschlossene Kopie. Unklare Zustände bleiben NeedsReview, keine Mutation durch Diagnose. Drei Regressionen: Ersatzkopie mit gleichen Bytes, Kollision/fehlende Identität, SIGKILL des isolierten Kindes vor und nach Veröffentlichung; zehn Sekunden Budget je Kind. 37 Transaktionsregressionen vorgesehen, CI offen.
 - Grenzen: Beobachtung ist kein Authentizitätsnachweis gegen gleichberechtigte Prozesse oder Inode-Wiederverwendung. Keine automatisierte Wiederaufnahme, keine Abschlussmarker nach Diagnose, keine produktive Discovery, keine Metadaten-Wiederherstellung, 1-MiB-Fixture-Limit. SIGKILL ist keine Stromausfall-/Remount-Prüfung. RC-02.2b.2b.2b.3 und RC-03 bleiben offen.
+
+
+## P0.2 – Integrationsnachweis (30.12.2026)
+- PR #141, geprüfter Head `4991f3eba18521bafcd4a859aea7a8bb681ae86e`: Quality 52654726306 und autonomous-hardening 52654726230 vollständig PASS. TransferPaths bündelt Ziel- und Staging-Pfad ohne Änderung der Persistenzlogik; Rustfmt-Korrektur gemäß CI-Diagnose. Dokumentationsnachtrag erfordert erneute CI vor Integration. Keine Releasefreigabe.

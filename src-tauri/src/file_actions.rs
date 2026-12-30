@@ -394,18 +394,38 @@ fn commit_without_overwrite(
     }
 }
 
+fn sync_destination_directory(destination: &Path) -> Result<(), String> {
+    let parent = destination
+        .parent()
+        .ok_or_else(|| "Zielverzeichnis fehlt; die Quelle wurde nicht gelöscht.".to_string())?;
+    File::open(parent)
+        .and_then(|directory| directory.sync_all())
+        .map_err(|error| {
+            format!("Zielverzeichnis konnte nicht synchronisiert werden; die Quelle wurde nicht gelöscht: {error}")
+        })
+}
+
+struct TransferPaths<'a> {
+    destination: &'a Path,
+    staged: &'a Path,
+}
+
 fn transfer_one<F>(
     source: &Path,
     source_metadata: &Metadata,
-    destination: &Path,
-    staged: &Path,
+    paths: TransferPaths<'_>,
     remove_original: bool,
     cancel: &AtomicBool,
     meter: &mut ByteProgress<'_, F>,
+    sync_directory: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<(), String>
 where
     F: FnMut(usize, usize, u64, u64, &str),
 {
+    let TransferPaths {
+        destination,
+        staged,
+    } = paths;
     cancelled(cancel)?;
     let phase = if remove_original {
         "Datei wird verschoben"
@@ -434,6 +454,8 @@ where
     // wenn die anschließende Quell-Löschung nicht gelingt.
     new_file_guard.disarm();
     if remove_original {
+        cancelled(cancel)?;
+        sync_directory(destination)?;
         cancelled(cancel)?;
         let current = fs::symlink_metadata(source)
             .map_err(|error| format!("Quelle kann nicht erneut geprüft werden: {error}"))?;
@@ -603,11 +625,14 @@ where
         if let Err(error) = transfer_one(
             source,
             metadata,
-            &final_path,
-            &stage,
+            TransferPaths {
+                destination: &final_path,
+                staged: &stage,
+            },
             options.kind == ActionKind::Move,
             cancel,
             &mut meter,
+            sync_destination_directory,
         ) {
             return Err(format!(
                 "{completed} von {total} Dateien abgeschlossen. {error}"
@@ -1026,6 +1051,68 @@ mod tests {
         );
         assert!(!dest.join(".dateifinder-collision-race-0.tmp").exists());
         fs::remove_dir_all(root).expect("cleanup fixture");
+    }
+
+    #[test]
+    fn move_preserves_both_files_when_destination_sync_fails() {
+        let root = fixture();
+        let target = root.join("target");
+        fs::create_dir(&target).unwrap();
+        let source = root.join("source.txt");
+        let destination = target.join("source.txt");
+        let staged = target.join(".stage");
+        fs::write(&source, b"original").unwrap();
+        let metadata = fs::metadata(&source).unwrap();
+        let mut emit = |_: usize, _: usize, _: u64, _: u64, _: &str| {};
+        let mut meter = ByteProgress {
+            emit: &mut emit,
+            completed: 0,
+            total: 1,
+            bytes_done: 0,
+            bytes_total: 8,
+            last_report: Instant::now(),
+        };
+        let result = transfer_one(
+            &source,
+            &metadata,
+            TransferPaths {
+                destination: &destination,
+                staged: &staged,
+            },
+            true,
+            &AtomicBool::new(false),
+            &mut meter,
+            |path| {
+                assert_eq!(path, destination.as_path());
+                assert_eq!(fs::read(path).unwrap(), b"original");
+                Err("injected sync failure".into())
+            },
+        );
+        assert_eq!(result.unwrap_err(), "injected sync failure");
+        assert_eq!(fs::read(&source).unwrap(), b"original");
+        assert_eq!(fs::read(&destination).unwrap(), b"original");
+        assert!(!staged.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn destination_directory_sync_rejects_missing_parent() {
+        let root = fixture();
+        let source = root.join("source.txt");
+        fs::write(&source, b"original").unwrap();
+        let destination = root.join("missing").join("target.txt");
+        assert!(sync_destination_directory(&destination).is_err());
+        assert_eq!(fs::read(&source).unwrap(), b"original");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn destination_directory_sync_accepts_existing_directory() {
+        let root = fixture();
+        let destination = root.join("target.txt");
+        fs::write(&destination, b"copy").unwrap();
+        assert!(sync_destination_directory(&destination).is_ok());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
