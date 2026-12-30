@@ -1042,6 +1042,26 @@ mod tests {
     }
 
     #[test]
+    fn destination_directory_sync_rejects_missing_parent() {
+        let root = fixture();
+        let source = root.join("source.txt");
+        fs::write(&source, b"original").unwrap();
+        let destination = root.join("missing").join("target.txt");
+        assert!(sync_destination_directory(&destination).is_err());
+        assert_eq!(fs::read(&source).unwrap(), b"original");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn destination_directory_sync_accepts_existing_directory() {
+        let root = fixture();
+        let destination = root.join("target.txt");
+        fs::write(&destination, b"copy").unwrap();
+        assert!(sync_destination_directory(&destination).is_ok());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn old_temporary_file_is_preserved_and_manual_retry_is_safe() {
         let root = fixture();
         let dest = root.join("ziel");
