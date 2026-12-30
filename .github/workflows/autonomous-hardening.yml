@@ -1,15 +1,14 @@
 name: autonomous-hardening
 
 on:
-  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: autonomous-hardening-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: autonomous-hardening-${{ github.run_id }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
