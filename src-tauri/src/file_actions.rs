@@ -422,7 +422,10 @@ fn transfer_one<F>(
 where
     F: FnMut(usize, usize, u64, u64, &str),
 {
-    let TransferPaths { destination, staged } = paths;
+    let TransferPaths {
+        destination,
+        staged,
+    } = paths;
     cancelled(cancel)?;
     let phase = if remove_original {
         "Datei wird verschoben"
