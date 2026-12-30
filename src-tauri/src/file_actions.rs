@@ -413,6 +413,7 @@ fn transfer_one<F>(
     remove_original: bool,
     cancel: &AtomicBool,
     meter: &mut ByteProgress<'_, F>,
+    sync_directory: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<(), String>
 where
     F: FnMut(usize, usize, u64, u64, &str),
@@ -446,7 +447,7 @@ where
     new_file_guard.disarm();
     if remove_original {
         cancelled(cancel)?;
-        sync_destination_directory(destination)?;
+        sync_directory(destination)?;
         cancelled(cancel)?;
         let current = fs::symlink_metadata(source)
             .map_err(|error| format!("Quelle kann nicht erneut geprüft werden: {error}"))?;
@@ -621,6 +622,7 @@ where
             options.kind == ActionKind::Move,
             cancel,
             &mut meter,
+            sync_destination_directory,
         ) {
             return Err(format!(
                 "{completed} von {total} Dateien abgeschlossen. {error}"
@@ -1039,6 +1041,46 @@ mod tests {
         );
         assert!(!dest.join(".dateifinder-collision-race-0.tmp").exists());
         fs::remove_dir_all(root).expect("cleanup fixture");
+    }
+
+    #[test]
+    fn move_preserves_both_files_when_destination_sync_fails() {
+        let root = fixture();
+        let target = root.join("target");
+        fs::create_dir(&target).unwrap();
+        let source = root.join("source.txt");
+        let destination = target.join("source.txt");
+        let staged = target.join(".stage");
+        fs::write(&source, b"original").unwrap();
+        let metadata = fs::metadata(&source).unwrap();
+        let mut emit = |_: usize, _: usize, _: u64, _: u64, _: &str| {};
+        let mut meter = ByteProgress {
+            emit: &mut emit,
+            completed: 0,
+            total: 1,
+            bytes_done: 0,
+            bytes_total: 8,
+            last_report: Instant::now(),
+        };
+        let result = transfer_one(
+            &source,
+            &metadata,
+            &destination,
+            &staged,
+            true,
+            &AtomicBool::new(false),
+            &mut meter,
+            |path| {
+                assert_eq!(path, destination.as_path());
+                assert_eq!(fs::read(path).unwrap(), b"original");
+                Err("injected sync failure".into())
+            },
+        );
+        assert_eq!(result.unwrap_err(), "injected sync failure");
+        assert_eq!(fs::read(&source).unwrap(), b"original");
+        assert_eq!(fs::read(&destination).unwrap(), b"original");
+        assert!(!staged.exists());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
